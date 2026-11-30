@@ -22,11 +22,16 @@ record. `VERSION`, this file, and the release tag must always agree. See
   report inputs) with list, run, delete, and rerun-from-step support.
 - P2-24: editable model price presets and an `unpriced_models` cost warning.
 - API: `progress_percent` (0–100) on import and render jobs.
+- Product-facing Chinese and English README with three synthetic demo screenshots.
+- `docs/项目状态.md` and `docs/部署与配置.md` for version, acceptance, and deployment detail.
 
 ### Changed
 
 - Monitor and import progress UIs prefer `progress_percent` while keeping legacy
   `progress` units compatible.
+- README now targets end users; engineering status, release hashes, environment
+  variables, and troubleshooting moved into dedicated docs.
+- Manual acceptance is recorded as passed (2026-11-30).
 
 ## [2.2.0] - 2026-11-18
 
