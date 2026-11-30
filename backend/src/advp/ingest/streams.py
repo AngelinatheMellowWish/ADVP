@@ -15,6 +15,7 @@ import websockets
 from confluent_kafka import Consumer, KafkaError
 
 from advp.ingest.files import IngestError, InvalidSourceError
+from advp.ingest.message_formats import build_decoder
 from advp.ingest.remote import auth_headers
 
 MAX_STREAM_MESSAGES = 1000
@@ -52,10 +53,12 @@ async def _collect_websocket(
     max_messages: int,
     timeout: float,
     headers: dict[str, str],
+    decode: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     records: list[dict[str, Any]] = []
+    decoder = build_decoder(decode)
     try:
         async with websockets.connect(
             url,
@@ -70,7 +73,7 @@ async def _collect_websocket(
                     raw = await asyncio.wait_for(socket.recv(), timeout=min(remaining, 1.0))
                 except TimeoutError:
                     continue
-                records.extend(normalize_payload(_decode(raw)))
+                records.extend(decoder(raw))
     except Exception as exc:
         raise StreamError(
             f"WebSocket stream failed: {exc}",
@@ -86,6 +89,7 @@ def collect_websocket(
     timeout: float = 10.0,
     headers: dict[str, str] | None = None,
     auth: dict[str, Any] | None = None,
+    decode: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     parsed = urlparse(url)
     if parsed.scheme not in {"ws", "wss"}:
@@ -103,6 +107,7 @@ def collect_websocket(
             max_messages=limit,
             timeout=window,
             headers=request_headers,
+            decode=decode,
         )
     )
     return records
@@ -121,11 +126,13 @@ def collect_kafka(
     sasl_username: str | None = None,
     sasl_password: str | None = None,
     ssl_ca_location: str | None = None,
+    decode: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     if not bootstrap.strip() or not topic.strip():
         raise InvalidSourceError("Kafka bootstrap and topic are required")
     if auto_offset_reset not in {"earliest", "latest"}:
         raise InvalidSourceError("auto_offset_reset must be earliest or latest")
+    decoder = build_decoder(decode)
     limit = min(max(max_messages, 1), MAX_STREAM_MESSAGES)
     window = min(max(timeout, 1.0), MAX_STREAM_TIMEOUT)
     config: dict[str, Any] = {
@@ -162,8 +169,7 @@ def collect_kafka(
                     f"Kafka consume error: {error}",
                     hint="check topic, group, offsets, and broker availability",
                 )
-            payload = _decode(message.value())
-            new_records = normalize_payload(payload)
+            new_records = decoder(message.value())
             key = message.key()
             key_text = key.decode("utf-8", errors="replace") if isinstance(key, bytes) else key
             timestamp = message.timestamp()

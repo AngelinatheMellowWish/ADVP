@@ -6,6 +6,7 @@ import html
 import json
 import re
 import zipfile
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
@@ -36,6 +37,114 @@ DEFAULT_OUTLINE = [
     "conclusion",
 ]
 REPORT_SECTIONS = [*DEFAULT_OUTLINE, "appendix"]
+
+
+@dataclass
+class ReportChartImage:
+    """One report chart capture attempt, successful or not."""
+
+    selection_id: str | None
+    chart_id: str | None
+    image: Path | None
+    note: str | None = None
+
+
+def plan_chart_targets(directory: Path, run_id: str, count: int) -> list[Path]:
+    """Return deterministic capture targets, keeping the legacy single-chart name."""
+    if count == 1:
+        return [directory / f"report_{run_id}_chart.png"]
+    return [directory / f"report_{run_id}_chart_{index}.png" for index in range(1, count + 1)]
+
+
+def _source_location(source_kind: str, options: dict[str, Any]) -> str | None:
+    """Resolve a user-facing source location without leaking credentials."""
+    if source_kind in {"web", "rendered_web"}:
+        value = options.get("web_url")
+    elif source_kind in {"websocket", "live"}:
+        value = options.get("stream_url")
+    elif source_kind == "remote":
+        value = options.get("remote_label")
+    elif source_kind == "s3":
+        bucket = options.get("s3_bucket")
+        key = options.get("s3_key")
+        value = f"s3://{bucket}/{key}" if bucket and key else options.get("remote_label")
+    elif source_kind == "sql":
+        value = options.get("sql_label")
+    elif source_kind == "kafka":
+        value = options.get("kafka_topic") or options.get("stream_url")
+    else:
+        value = None
+    return str(value) if value else None
+
+
+def dataset_source_entry(dataset: Dataset, *, role: str) -> dict[str, Any]:
+    """Describe one dataset for the report data-source appendix and manifest."""
+    options = dataset.options or {}
+    derived = bool(options.get("derived_from") or options.get("source_dataset_id"))
+    source_kind = str(options.get("source_kind") or ("derived" if derived else "file"))
+    mtime = None
+    if dataset.source_mtime:
+        mtime = datetime.fromtimestamp(float(dataset.source_mtime), UTC).isoformat()
+    return {
+        "dataset_id": dataset.id,
+        "name": dataset.name,
+        "role": role,
+        "kind": dataset.kind,
+        "format": dataset.format,
+        "source_kind": source_kind,
+        "location": _source_location(source_kind, options),
+        "source_path": dataset.source_path,
+        "sha256": dataset.source_sha256,
+        "size_bytes": int(dataset.source_size or 0),
+        "mtime": mtime,
+        "row_count": int(dataset.row_count or 0),
+        "sampled": bool(dataset.sampled),
+        "derived_from": options.get("derived_from") or options.get("source_dataset_id"),
+    }
+
+
+def _format_bytes(value: int | None) -> str:
+    size = float(value or 0)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024 or unit == "TiB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+    return f"{int(size)} B"
+
+
+def _data_sources_lines(
+    data_sources: list[dict[str, Any]] | None,
+    text: dict[str, str],
+) -> list[str]:
+    """Render the data-source appendix table."""
+    if not data_sources:
+        return []
+    roles = {
+        "working": text["source_role_working"],
+        "chart": text["source_role_chart"],
+    }
+    lines = [
+        "",
+        f"### {text['data_sources']}",
+        "",
+        f"| {text['source_dataset']} | {text['source_role']} | "
+        f"{text['source_kind']} | {text['source_location']} | "
+        f"{text['sha']} | {text['source_size']} |",
+        "|---|---|---|---|---|---|",
+    ]
+    for item in data_sources:
+        location = item.get("location") or item.get("source_path") or text["source_none"]
+        lines.append(
+            f"| {_md(str(item.get('name') or item.get('dataset_id') or ''))} | "
+            f"{roles.get(str(item.get('role')), str(item.get('role') or ''))} | "
+            f"`{_md(str(item.get('source_kind') or text['source_none']))}` | "
+            f"`{_md(str(location))}` | "
+            f"`{item.get('sha256') or ''}` | "
+            f"{_format_bytes(item.get('size_bytes'))} |"
+        )
+    return lines
+
+
 _REQUIREMENTS_PACKAGES = ("advp-backend", "polars", "pandas", "plotly", "numpy", "pyarrow")
 TEXT: dict[str, dict[str, str]] = {
     "zh": {
@@ -100,6 +209,15 @@ TEXT: dict[str, dict[str, str]] = {
         "清洗最多使用 100,000 行预览。",
         "pricing_note": "模型与价格见选型记录与 Provider 配置；估算费用不代表供应商账单。",
         "appendix": "附录：追溯与血缘",
+        "data_sources": "数据来源附录",
+        "source_dataset": "数据集",
+        "source_role": "角色",
+        "source_kind": "来源类型",
+        "source_location": "来源位置",
+        "source_size": "大小",
+        "source_role_working": "工作数据集",
+        "source_role_chart": "图表数据集",
+        "source_none": "—",
         "duration": "耗时",
         "retries": "重试",
         "error": "错误",
@@ -171,6 +289,15 @@ TEXT: dict[str, dict[str, str]] = {
         "pricing_note": "Models and prices come from the selection record and provider settings; "
         "estimated cost is not a provider invoice.",
         "appendix": "Appendix: traceability and lineage",
+        "data_sources": "Data source appendix",
+        "source_dataset": "Dataset",
+        "source_role": "Role",
+        "source_kind": "Source kind",
+        "source_location": "Location",
+        "source_size": "Size",
+        "source_role_working": "Working dataset",
+        "source_role_chart": "Chart dataset",
+        "source_none": "—",
         "duration": "Duration",
         "retries": "Retries",
         "error": "Error",
@@ -275,6 +402,27 @@ def report_directory(run: PipelineRun) -> Path:
     return directory
 
 
+def _effective_chart_images(
+    selection: ChartSelection | None,
+    *,
+    chart_image: Path | None,
+    chart_note: str | None,
+    chart_images: list[ReportChartImage] | None,
+) -> list[ReportChartImage]:
+    if chart_images is not None:
+        return chart_images
+    if chart_image is None and not chart_note:
+        return []
+    return [
+        ReportChartImage(
+            selection_id=selection.id if selection else None,
+            chart_id=selection.selected_chart_id if selection else None,
+            image=chart_image,
+            note=chart_note,
+        )
+    ]
+
+
 def write_report_bundle(
     dataset: Dataset,
     run: PipelineRun,
@@ -287,12 +435,17 @@ def write_report_bundle(
     conclusion: str | None = None,
     chart_image: Path | None = None,
     chart_note: str | None = None,
+    chart_images: list[ReportChartImage] | None = None,
     outline: list[str] | None = None,
     chart_selections: list[ChartSelection] | None = None,
     custom_sections: list[dict[str, Any]] | None = None,
+    chart_dataset_names: dict[str, str] | None = None,
+    data_sources: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Write Markdown, HTML, and manifest files and return their paths and sizes."""
     normalized_outline = normalize_outline(outline)
+    if data_sources is None:
+        data_sources = [dataset_source_entry(dataset, role="working")]
     normalized_custom_sections = normalize_custom_sections(
         custom_sections,
         section_count=len(normalized_outline),
@@ -300,6 +453,12 @@ def write_report_bundle(
     directory = report_directory(run)
     effective_selections = (
         chart_selections if chart_selections is not None else ([selection] if selection else [])
+    )
+    effective_chart_images = _effective_chart_images(
+        selection,
+        chart_image=chart_image,
+        chart_note=chart_note,
+        chart_images=chart_images,
     )
     markdown = build_report(
         dataset,
@@ -310,11 +469,11 @@ def write_report_bundle(
         language=language,
         template=template,
         conclusion=conclusion,
-        chart_image=chart_image.name if chart_image else None,
-        chart_note=chart_note,
+        chart_images=effective_chart_images,
         outline=normalized_outline,
         chart_selections=effective_selections,
         custom_sections=normalized_custom_sections,
+        data_sources=data_sources,
     )
     md_path = directory / f"report_{run.id}.md"
     html_path = directory / f"report_{run.id}.html"
@@ -322,6 +481,17 @@ def write_report_bundle(
     html_path.write_text(build_report_html(markdown, language=language), encoding="utf-8")
     result = (selection.result_json or {}) if selection else {}
     selected = result.get("selected") or {}
+    chart_entries = [
+        {
+            "selection_id": item.selection_id,
+            "chart_id": item.chart_id,
+            "file": item.image.name if item.image else None,
+            "captured": item.image is not None,
+            "note": item.note,
+        }
+        for item in effective_chart_images
+    ]
+    chart_files = [str(item["file"]) for item in chart_entries if item["file"]]
     manifest = {
         "manifest_schema_version": MANIFEST_SCHEMA_VERSION,
         "app_version": __version__,
@@ -341,20 +511,26 @@ def write_report_bundle(
         "outline": normalized_outline,
         "custom_sections": normalized_custom_sections,
         "chart_selection_ids": [item.id for item in effective_selections],
-        "chart_lineage": [_chart_lineage(item) for item in effective_selections],
+        "chart_lineage": [
+            _chart_lineage(item, chart_dataset_names) for item in effective_selections
+        ],
+        "data_sources": data_sources,
+        "charts": chart_entries,
         "custom_conclusion": bool(conclusion and conclusion.strip()),
         "parameters": {
             "report_language": language,
             "report_template": template,
             "report_outline": normalized_outline,
             "report_custom_sections": normalized_custom_sections,
-            "report_include_chart": chart_image is not None,
+            "report_include_chart": bool(chart_files),
+            "report_chart_count": len(chart_entries),
             "report_chart_selection_ids": [item.id for item in effective_selections],
         },
         "files": {
             "markdown": md_path.name,
             "html": html_path.name,
-            "chart": chart_image.name if chart_image else None,
+            "chart": chart_files[0] if chart_files else None,
+            "charts": chart_files,
         },
         "trace_url": f"/api/pipeline-runs/{run.id}/trace",
     }
@@ -363,12 +539,14 @@ def write_report_bundle(
         json.dumps(manifest, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    chart_paths = [str(item.image) for item in effective_chart_images if item.image is not None]
     return {
         "directory": str(directory),
         "md_path": str(md_path),
         "html_path": str(html_path),
         "manifest_path": str(manifest_path),
-        "chart_path": str(chart_image) if chart_image else None,
+        "chart_path": chart_paths[0] if chart_paths else None,
+        "chart_paths": chart_paths,
         "bytes": md_path.stat().st_size,
         "html_bytes": html_path.stat().st_size,
         "language": language,
@@ -618,12 +796,16 @@ def _derived_payload(dataset: Dataset) -> dict[str, bytes]:
     return payload
 
 
-def _chart_lineage(selection: ChartSelection) -> dict[str, Any]:
+def _chart_lineage(
+    selection: ChartSelection,
+    dataset_names: dict[str, str] | None = None,
+) -> dict[str, Any]:
     result = selection.result_json or {}
     selected = result.get("selected") or {}
     return {
         "selection_id": selection.id,
         "dataset_id": selection.dataset_id,
+        "dataset_name": (dataset_names or {}).get(selection.dataset_id),
         "chart_id": selected.get("chart_id") or selection.selected_chart_id,
         "parent_selection_id": selection.parent_selection_id,
         "source": selection.source,
@@ -642,11 +824,26 @@ def build_report(
     conclusion: str | None = None,
     chart_image: str | None = None,
     chart_note: str | None = None,
+    chart_images: list[ReportChartImage] | None = None,
     outline: list[str] | None = None,
     chart_selections: list[ChartSelection] | None = None,
     custom_sections: list[dict[str, Any]] | None = None,
+    data_sources: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build a Markdown report with profile, analysis, selection, and lineage."""
+    if data_sources is None:
+        data_sources = [dataset_source_entry(dataset, role="working")]
+    if chart_images is None:
+        chart_images = []
+        if chart_image or chart_note:
+            chart_images.append(
+                ReportChartImage(
+                    selection_id=selection.id if selection else None,
+                    chart_id=selection.selected_chart_id if selection else None,
+                    image=Path(chart_image) if chart_image else None,
+                    note=chart_note,
+                )
+            )
     normalized_outline = normalize_outline(outline)
     normalized_custom_sections = normalize_custom_sections(
         custom_sections,
@@ -711,17 +908,23 @@ def build_report(
     )
     lines.extend(_analysis_lines(analysis, lang, text))
     lines.extend(["", f"## 4. {text['chart']}", ""])
-    if chart_image:
-        lines.extend([f"![{text['chart_alt']}]({chart_image})", ""])
-    elif chart_note:
-        figure_url = f"/api/chart-selections/{selection.id}/figure" if selection else ""
-        lines.extend(
-            [
-                f"- {text['chart_alt']}：未嵌入（{_md(chart_note)}）",
-                f"- {text['figure_json']}：`{figure_url}`" if figure_url else "",
-                "",
-            ]
-        )
+    multiple = len(chart_images) > 1
+    for index, item in enumerate(chart_images, start=1):
+        alt = f"{text['chart_alt']} {index}" if multiple else text["chart_alt"]
+        if item.image is not None:
+            lines.extend([f"![{alt}]({item.image.name})", ""])
+            if multiple:
+                label = item.chart_id or item.selection_id or str(index)
+                detail = f"{label} · `{item.selection_id}`" if item.selection_id else label
+                lines.extend([f"- {alt}：{_md(detail)}", ""])
+            continue
+        note = item.note or "—"
+        lines.append(f"- {alt}：未嵌入（{_md(note)}）")
+        if item.selection_id:
+            lines.append(
+                f"- {text['figure_json']}：`/api/chart-selections/{item.selection_id}/figure`"
+            )
+        lines.append("")
     lines.extend(_selection_lines(selected, top3, lang, text, compact=mode == "compact"))
     ordered = (
         chart_selections if chart_selections is not None else ([selection] if selection else [])
@@ -770,6 +973,7 @@ def build_report(
             "",
         ]
     )
+    lines.extend(_data_sources_lines(data_sources, text))
     if mode == "standard":
         lines.extend(_trace_appendix(steps, selection, text))
     lines.extend(["", f"## 7. {text['conclusion']}", ""])
@@ -865,6 +1069,140 @@ def _reorder_sections(lines: list[str], outline: list[str]) -> list[str]:
             for line in body
         )
     return rebuilt
+
+
+_DOCX_INLINE_RE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))")
+
+
+def _add_docx_inline(paragraph: Any, text: str) -> None:
+    for part in _DOCX_INLINE_RE.split(text):
+        if not part:
+            continue
+        if part.startswith("**") and part.endswith("**"):
+            run = paragraph.add_run(part[2:-2])
+            run.bold = True
+        elif part.startswith("`") and part.endswith("`"):
+            run = paragraph.add_run(part[1:-1])
+            run.font.name = "Consolas"
+        elif part.startswith("[") and "](" in part:
+            run = paragraph.add_run(part[1 : part.index("]")])
+        else:
+            paragraph.add_run(part)
+
+
+def _docx_table(document: Any, lines: list[str]) -> None:
+    rows = [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in lines
+        if not re.fullmatch(r"\|?[\s:|-]+\|?", line.strip())
+    ]
+    if not rows:
+        return
+    width = max(len(row) for row in rows)
+    table = document.add_table(rows=0, cols=width)
+    table.style = "Table Grid"
+    for row_index, row in enumerate(rows):
+        cells = table.add_row().cells
+        for index in range(width):
+            text = row[index] if index < len(row) else ""
+            cells[index].text = ""
+            paragraph = cells[index].paragraphs[0]
+            _add_docx_inline(paragraph, text)
+            if row_index == 0:
+                for run in paragraph.runs:
+                    run.bold = True
+
+
+def build_report_docx(
+    markdown: str,
+    report_dir: Path,
+    output_path: Path,
+) -> Path:
+    """Convert the Markdown report into a Word document with tables and charts."""
+    from docx import Document
+    from docx.shared import Inches
+
+    document = Document()
+    buffer: list[str] = []
+
+    def flush() -> None:
+        if not buffer:
+            return
+        paragraph = document.add_paragraph()
+        _add_docx_inline(paragraph, " ".join(buffer).strip())
+        buffer.clear()
+
+    lines = markdown.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index].rstrip()
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            flush()
+            index += 1
+            code: list[str] = []
+            while index < len(lines) and not lines[index].strip().startswith("```"):
+                code.append(lines[index])
+                index += 1
+            paragraph = document.add_paragraph()
+            run = paragraph.add_run("\n".join(code))
+            run.font.name = "Consolas"
+            index += 1
+            continue
+        if not stripped:
+            flush()
+            index += 1
+            continue
+        if stripped.startswith("#"):
+            flush()
+            level = len(stripped) - len(stripped.lstrip("#"))
+            document.add_heading(stripped[level:].strip(), level=min(level, 4))
+            index += 1
+            continue
+        if stripped in {"---", "***"}:
+            flush()
+            index += 1
+            continue
+        image = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", stripped)
+        if image:
+            flush()
+            target = report_dir / image.group(2)
+            if target.is_file():
+                document.add_picture(str(target), width=Inches(6.0))
+            else:
+                document.add_paragraph(image.group(1))
+            index += 1
+            continue
+        if stripped.startswith("|") and index + 1 < len(lines):
+            table_lines = [stripped]
+            cursor = index + 1
+            while cursor < len(lines) and lines[cursor].strip().startswith("|"):
+                table_lines.append(lines[cursor].strip())
+                cursor += 1
+            if len(table_lines) >= 2 and re.fullmatch(r"\|?[\s:|-]+\|?", table_lines[1]):
+                flush()
+                _docx_table(document, table_lines)
+                index = cursor
+                continue
+        if stripped.startswith(("- ", "* ")):
+            flush()
+            document.add_paragraph(stripped[2:].strip(), style="List Bullet")
+            index += 1
+            continue
+        if re.match(r"^\d+\.\s", stripped):
+            flush()
+            document.add_paragraph(
+                re.sub(r"^\d+\.\s", "", stripped),
+                style="List Number",
+            )
+            index += 1
+            continue
+        buffer.append(stripped)
+        index += 1
+    flush()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    document.save(str(output_path))
+    return output_path
 
 
 def build_report_html(markdown: str, *, language: str = "zh") -> str:

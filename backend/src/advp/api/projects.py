@@ -577,6 +577,7 @@ def import_websocket_dataset(
             max_messages=payload.max_messages,
             timeout=payload.timeout,
             options=_options(payload.options),
+            decode=payload.decode.model_dump(),
         )
     except IngestError as exc:
         _raise_ingest(exc)
@@ -616,6 +617,7 @@ def import_kafka_dataset(
             ),
             ssl_ca_location=payload.ssl_ca_location,
             options=_options(payload.options),
+            decode=payload.decode.model_dump(),
         )
     except IngestError as exc:
         _raise_ingest(exc)

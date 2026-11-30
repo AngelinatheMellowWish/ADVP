@@ -31,7 +31,7 @@ from advp.charts.selector import (
 from advp.config import get_settings
 from advp.db import get_session
 from advp.eu2_settings import runtime_setting
-from advp.models import Dataset, PipelineRun, PipelineStep
+from advp.models import ChartSelection, Dataset, PipelineRun, PipelineStep
 
 logger = logging.getLogger("advp.pipeline")
 
@@ -431,6 +431,92 @@ def run_pipeline(run_id: str) -> None:
         session.close()
 
 
+def schedule_run(run_id: str) -> str:
+    """Run inline or hand the run to an isolated worker subprocess."""
+    if get_settings().task_isolation == "process":
+        from advp.tasks import TASK_COORDINATOR
+
+        return TASK_COORDINATOR.submit("pipeline", run_id)
+    run_pipeline(run_id)
+    return "started"
+
+
+def fail_run(run_id: str, error: str) -> None:
+    """Mark a worker-interrupted run and its active step failed."""
+    session = get_session()
+    try:
+        run = session.get(PipelineRun, run_id)
+        if run is None or run.status in TERMINAL_RUN_STATUSES:
+            return
+        now = datetime.now(UTC)
+        run.status = "failed"
+        run.error = error[:2000]
+        run.finished_at = now
+        for step in list_steps(session, run.id):
+            if step.status == "running":
+                step.status = "failed"
+                step.error = error[:2000]
+                step.finished_at = now
+        pipeline_events.append(session, run.id, "run_failed", {"error": error[:2000]})
+        session.commit()
+        logger.error("run_failed", extra={"run_id": run_id, "error": error[:2000]})
+    finally:
+        session.close()
+
+
+def seal_cancelled_run(run_id: str) -> None:
+    """Finalize a run whose worker was terminated during cancellation."""
+    session = get_session()
+    try:
+        run = session.get(PipelineRun, run_id)
+        if run is None or run.status in TERMINAL_RUN_STATUSES:
+            return
+        _mark_cancelled(session, run)
+        for step in list_steps(session, run.id):
+            if step.status == "running":
+                step.status = "cancelled"
+                step.finished_at = datetime.now(UTC)
+        pipeline_events.append(session, run.id, "run_cancelled", {})
+        session.commit()
+    finally:
+        session.close()
+
+
+def recover_runs(session: Session) -> list[PipelineRun]:
+    """Fail runs whose worker died with the previous service process."""
+    rows = list(session.scalars(select(PipelineRun).where(PipelineRun.status == "running")))
+    now = datetime.now(UTC)
+    for run in rows:
+        run.status = "failed"
+        run.error = "interrupted: the service restarted before the run finished"
+        run.finished_at = now
+        for step in list_steps(session, run.id):
+            if step.status == "running":
+                step.status = "failed"
+                step.error = run.error
+                step.finished_at = now
+        pipeline_events.append(
+            session,
+            run.id,
+            "run_failed",
+            {"error": "interrupted by service restart"},
+        )
+    if rows:
+        session.commit()
+    return rows
+
+
+def pending_run_ids(session: Session) -> list[str]:
+    """Return pending run ids ordered by creation time."""
+    return list(
+        session.scalars(
+            select(PipelineRun.id)
+            .where(PipelineRun.status == "pending")
+            .order_by(PipelineRun.created_at)
+        )
+    )
+
+
 def pipeline_summary(run: PipelineRun) -> dict[str, Any]:
     """Compact list representation."""
     return {
@@ -618,6 +704,27 @@ def _selection_step(
     step: PipelineStep,
     prior: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
+    reuse_id = run.options.get("reuse_selection_id")
+    if reuse_id:
+        reused = selection_service.get_selection(session, str(reuse_id))
+        if reused is not None and reused.dataset_id == dataset.id:
+            result = reused.result_json or {}
+            selected = result.get("selected") or {}
+            return {
+                "selection_id": reused.id,
+                "chart_id": selected.get("chart_id") or reused.selected_chart_id,
+                "score": selected.get("score", reused.selected_score),
+                "degraded": reused.degraded,
+                "needs_confirmation": reused.needs_confirmation,
+                "provider_name": reused.provider_name,
+                "usage": {
+                    "input_tokens": reused.input_tokens,
+                    "output_tokens": reused.output_tokens,
+                    "estimated_cost": reused.estimated_cost,
+                    "currency": reused.currency,
+                },
+                "reused": True,
+            }
     provider_id = run.options.get("provider_id")
     reselects = run.options.get("max_reselects")
     row = selection_service.create_chart_selection(
@@ -685,14 +792,50 @@ def _report_step(
     if not isinstance(custom_sections, list):
         stored_custom = run.options.get("custom_sections")
         custom_sections = stored_custom if isinstance(stored_custom, list) else []
-    chart_image = None
-    chart_error = None
-    if include_chart and selection is not None:
-        target = report_service.report_directory(run) / f"report_{run.id}_chart.png"
-        try:
-            chart_image = export_service.capture_selection_png(session, selection, target)
-        except Exception as exc:  # chart capture is optional; keep the report usable
-            chart_error = str(exc)
+    selections: list[ChartSelection] = []
+    requested_ids = run.options.get("chart_selection_ids")
+    if isinstance(requested_ids, list):
+        for raw in requested_ids:
+            row = session.get(ChartSelection, str(raw))
+            if row is not None and row.project_id == run.project_id:
+                selections.append(row)
+    if not selections and selection is not None:
+        selections = [selection]
+    selection = selections[0] if selections else selection
+    chart_images: list[report_service.ReportChartImage] = []
+    if include_chart and selections:
+        targets = report_service.plan_chart_targets(
+            report_service.report_directory(run),
+            run.id,
+            len(selections),
+        )
+        for item, target in zip(selections, targets, strict=True):
+            try:
+                captured = export_service.capture_selection_png(session, item, target)
+                chart_images.append(
+                    report_service.ReportChartImage(
+                        selection_id=item.id,
+                        chart_id=item.selected_chart_id,
+                        image=captured,
+                    )
+                )
+            except Exception as exc:  # chart capture is optional; keep the report usable
+                chart_images.append(
+                    report_service.ReportChartImage(
+                        selection_id=item.id,
+                        chart_id=item.selected_chart_id,
+                        image=None,
+                        note=str(exc),
+                    )
+                )
+    chart_error = next((item.note for item in chart_images if item.image is None), None)
+    data_sources = [report_service.dataset_source_entry(dataset, role="working")]
+    seen_dataset_ids = {dataset.id}
+    for item in selections:
+        chart_dataset = session.get(Dataset, item.dataset_id)
+        if chart_dataset is not None and chart_dataset.id not in seen_dataset_ids:
+            data_sources.append(report_service.dataset_source_entry(chart_dataset, role="chart"))
+            seen_dataset_ids.add(chart_dataset.id)
     bundle = report_service.write_report_bundle(
         dataset,
         run,
@@ -702,9 +845,10 @@ def _report_step(
         language=language,
         template=template,
         conclusion=str(conclusion) if conclusion else None,
-        chart_image=chart_image,
-        chart_note=chart_error,
+        chart_images=chart_images,
+        chart_selections=selections,
         custom_sections=custom_sections,
+        data_sources=data_sources,
     )
     return {
         "placeholder": False,
@@ -712,6 +856,7 @@ def _report_step(
         "html_path": bundle["html_path"],
         "manifest_path": bundle["manifest_path"],
         "chart_path": bundle["chart_path"],
+        "chart_paths": bundle["chart_paths"],
         "chart_error": chart_error,
         "selection_id": selection_id,
         "bytes": bundle["bytes"],

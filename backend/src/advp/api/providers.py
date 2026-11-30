@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -10,19 +12,23 @@ from sqlalchemy.orm import Session
 from advp import audit
 from advp.api.deps import DbSession
 from advp.api.schemas import (
+    ProviderCapabilitiesResponse,
     ProviderCreate,
     ProviderModelsResponse,
+    ProviderSecurityStatus,
     ProviderSummary,
     ProviderTestResponse,
     ProviderUpdate,
     ProviderUsageRecord,
     ProviderUsageSummary,
 )
+from advp.config import get_settings
 from advp.costs import provider_usage_summary
-from advp.llm import credentials
+from advp.eu2_settings import runtime_setting
+from advp.llm import credentials, pricing
 from advp.llm import providers as provider_service
 from advp.llm.client import ProviderError
-from advp.models import Provider
+from advp.models import LlmUsage, Provider
 
 router = APIRouter(prefix="/providers", tags=["providers"])
 
@@ -67,6 +73,10 @@ def _confirm_full_egress(egress_mode: str | None, confirmed: bool) -> None:
         )
 
 
+def _as_aware(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
 @router.get("", response_model=list[ProviderSummary])
 def list_providers(session: DbSession) -> list[Provider]:
     return provider_service.list_providers(session)
@@ -87,6 +97,31 @@ def create_provider(payload: ProviderCreate, session: DbSession) -> Provider:
         detail=payload.model_dump(),
     )
     return provider
+
+
+@router.get("/security", response_model=ProviderSecurityStatus)
+def security_status(session: DbSession) -> dict[str, object]:
+    providers = provider_service.list_providers(session)
+    settings = get_settings()
+    return {
+        "credential_storage": "Windows Credential Manager",
+        "log_redaction": bool(runtime_setting(settings, "log_redaction")),
+        "full_egress_requires_confirmation": True,
+        "key_scan": "gitleaks" if shutil.which("gitleaks") else "unavailable",
+        "providers_with_key": sum(1 for provider in providers if provider.has_key),
+        "providers_without_key": sum(1 for provider in providers if not provider.has_key),
+    }
+
+
+@router.get("/model-price-presets")
+def model_price_presets(
+    model: str | None = Query(default=None),
+) -> dict[str, object]:
+    """Return editable per-million-token presets, optionally matched to a model."""
+    return {
+        "presets": pricing.PRICE_PRESETS,
+        "matched": pricing.find_preset(model) if model else None,
+    }
 
 
 @router.get("/{provider_id}", response_model=ProviderSummary)
@@ -190,6 +225,45 @@ def list_models(provider_id: str, session: DbSession) -> dict[str, object]:
     return {"models": result.models, "latency_ms": result.latency_ms}
 
 
+@router.get(
+    "/{provider_id}/capabilities",
+    response_model=ProviderCapabilitiesResponse,
+)
+def capabilities(provider_id: str, session: DbSession) -> dict[str, object]:
+    provider = _provider_or_404(session, provider_id)
+    return {
+        "provider_id": provider.id,
+        "kind": provider.kind,
+        "model": provider.model,
+        "source": "matrix",
+        "capabilities": provider_service.capability_matrix(provider),
+    }
+
+
+@router.post(
+    "/{provider_id}/capabilities/probe",
+    response_model=ProviderCapabilitiesResponse,
+)
+def probe_capabilities(provider_id: str, session: DbSession) -> dict[str, object]:
+    provider = _provider_or_404(session, provider_id)
+    try:
+        result = provider_service.test_provider(provider)
+    except credentials.CredentialError as exc:
+        _raise_credential(exc)
+    except ProviderError as exc:
+        _raise_provider(exc)
+    return {
+        "provider_id": provider.id,
+        "kind": provider.kind,
+        "model": provider.model,
+        "source": "probe",
+        "capabilities": provider_service.capability_matrix(provider),
+        "latency_ms": result.latency_ms,
+        "models_supported": result.models_supported,
+        "message": result.message,
+    }
+
+
 @router.get("/{provider_id}/usage/summary", response_model=ProviderUsageSummary)
 def usage_summary(
     provider_id: str,
@@ -208,3 +282,19 @@ def list_usage(
 ) -> list[object]:
     _provider_or_404(session, provider_id)
     return list(provider_service.provider_usage(session, provider_id, limit=limit))
+
+
+@router.get(
+    "/{provider_id}/usage/recent",
+    response_model=list[ProviderUsageRecord],
+)
+def recent_usage(
+    provider_id: str,
+    session: DbSession,
+    hours: int = Query(default=24, ge=1, le=168),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> list[LlmUsage]:
+    _provider_or_404(session, provider_id)
+    cutoff = datetime.now(UTC) - timedelta(hours=hours)
+    rows = provider_service.provider_usage(session, provider_id, limit=500)
+    return [row for row in rows if _as_aware(row.created_at) >= cutoff][:limit]

@@ -8,6 +8,7 @@ export type ImportJobDetail = {
   status: ImportJobStatus
   stage: string
   progress: number
+  progress_percent?: number
   message: string | null
   payload: Record<string, unknown>
   result_dataset_id: string | null
@@ -67,6 +68,15 @@ export async function createImportJob(
     method: 'POST',
     body: JSON.stringify({ path, name: name || null, options: options ?? {} }),
   })
+}
+
+export async function listImportJobs(
+  projectId: string,
+  limit = 20,
+): Promise<ImportJobDetail[]> {
+  return request<ImportJobDetail[]>(
+    `/api/import-jobs?project_id=${encodeURIComponent(projectId)}&limit=${limit}`,
+  )
 }
 
 export async function getImportJob(jobId: string): Promise<ImportJobDetail> {

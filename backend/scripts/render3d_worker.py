@@ -95,7 +95,7 @@ def render(job: dict[str, Any]) -> dict[str, Any]:
 
     renderer = vtk.vtkRenderer()
     renderer.SetBackground(0.04, 0.08, 0.15)
-    _apply_lighting(renderer, scene)
+    _apply_lighting(vtk, renderer, scene)
     window = vtk.vtkRenderWindow()
     window.SetOffScreenRendering(1)
     window.AddRenderer(renderer)
@@ -115,14 +115,25 @@ def render(job: dict[str, Any]) -> dict[str, Any]:
         polydata = vtk.vtkPolyData()
         polydata.SetPoints(vtk_points)
         polydata.GetPointData().SetScalars(values)
-        mapper = vtk.vtkPointGaussianMapper()
+        bounds = polydata.GetBounds()
+        span = max(
+            bounds[1] - bounds[0],
+            bounds[3] - bounds[2],
+            bounds[5] - bounds[4],
+        )
+        sphere = vtk.vtkSphereSource()
+        sphere.SetRadius(max(0.05, span * 0.015))
+        sphere.SetThetaResolution(12)
+        sphere.SetPhiResolution(12)
+        mapper = vtk.vtkGlyph3DMapper()
         mapper.SetInputData(polydata)
-        mapper.SetScaleFactor(0.04)
+        mapper.SetSourceConnection(sphere.GetOutputPort())
         mapper.SetScalarVisibility(1)
         mapper.SetLookupTable(color_transfer)
         mapper.SetScalarRange(*value_range)
         actor = vtk.vtkActor()
         actor.SetMapper(mapper)
+        actor.GetProperty().LightingOff()
         renderer.AddActor(actor)
     elif mode == "slice":
         image = _image_data(vtk, geometry, flat=False)
@@ -323,12 +334,27 @@ def _smooth_sequence(
     return result
 
 
-def _apply_lighting(renderer: Any, scene: dict[str, Any]) -> None:
+def _apply_lighting(vtk: Any, renderer: Any, scene: dict[str, Any]) -> None:
     lighting = scene.get("lighting") or {}
-    if hasattr(renderer, "SetAmbient"):
-        renderer.SetAmbient(float(lighting.get("ambient", 0.2)))
-    if hasattr(renderer, "SetDiffuse"):
-        renderer.SetDiffuse(float(lighting.get("diffuse", 0.8)))
+    ambient = float(lighting.get("ambient", 0.2))
+    diffuse = float(lighting.get("diffuse", 0.8))
+    lights = renderer.GetLights()
+    lights.InitTraversal()
+    updated = False
+    while True:
+        light = lights.GetNextItem()
+        if light is None:
+            break
+        light.SetAmbientColor(ambient, ambient, ambient)
+        light.SetDiffuseColor(diffuse, diffuse, diffuse)
+        light.SetIntensity(1.0)
+        updated = True
+    if not updated:
+        light = vtk.vtkLight()
+        light.SetAmbientColor(ambient, ambient, ambient)
+        light.SetDiffuseColor(diffuse, diffuse, diffuse)
+        light.SetIntensity(1.0)
+        renderer.AddLight(light)
 
 
 def _apply_camera(renderer: Any, scene: dict[str, Any]) -> None:
@@ -365,9 +391,10 @@ def _apply_clipping(vtk: Any, renderer: Any, scene: dict[str, Any]) -> None:
     if not planes:
         return
     for collection_name in ("GetActors", "GetVolumes"):
-        collection = getattr(renderer, collection_name, None)
-        if collection is None:
+        get_collection = getattr(renderer, collection_name, None)
+        if not callable(get_collection):
             continue
+        collection = get_collection()
         collection.InitTraversal()
         get_next = (
             getattr(collection, "GetNextActor", None)

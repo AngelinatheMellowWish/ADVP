@@ -42,7 +42,7 @@ from advp.pipelines import (
     rerun_from_step,
     resume_run,
     retry_step,
-    run_pipeline,
+    schedule_run,
 )
 
 router = APIRouter(tags=["pipelines"])
@@ -220,14 +220,45 @@ def _regenerate_report(
         )
         selections = [legacy] if legacy is not None else []
     selection = selections[0] if selections else None
-    chart_image = None
-    chart_error = None
-    if include_chart and selection is not None:
-        target = report_service.report_directory(run) / f"report_{run.id}_chart.png"
-        try:
-            chart_image = export_service.capture_selection_png(session, selection, target)
-        except Exception as exc:
-            chart_error = str(exc)
+    chart_images: list[report_service.ReportChartImage] = []
+    if include_chart and selections:
+        targets = report_service.plan_chart_targets(
+            report_service.report_directory(run),
+            run.id,
+            len(selections),
+        )
+        for item, target in zip(selections, targets, strict=True):
+            try:
+                captured = export_service.capture_selection_png(session, item, target)
+                chart_images.append(
+                    report_service.ReportChartImage(
+                        selection_id=item.id,
+                        chart_id=item.selected_chart_id,
+                        image=captured,
+                    )
+                )
+            except Exception as exc:
+                chart_images.append(
+                    report_service.ReportChartImage(
+                        selection_id=item.id,
+                        chart_id=item.selected_chart_id,
+                        image=None,
+                        note=str(exc),
+                    )
+                )
+    chart_error = next((item.note for item in chart_images if item.image is None), None)
+    chart_dataset_names: dict[str, str] = {}
+    data_sources = [report_service.dataset_source_entry(dataset, role="working")]
+    seen_dataset_ids = {dataset.id}
+    for item in selections:
+        chart_dataset = session.get(Dataset, item.dataset_id)
+        if chart_dataset is not None:
+            chart_dataset_names[item.dataset_id] = chart_dataset.name
+            if chart_dataset.id not in seen_dataset_ids:
+                data_sources.append(
+                    report_service.dataset_source_entry(chart_dataset, role="chart")
+                )
+                seen_dataset_ids.add(chart_dataset.id)
     bundle = report_service.write_report_bundle(
         dataset,
         run,
@@ -237,11 +268,12 @@ def _regenerate_report(
         language=language,
         template=template,
         conclusion=conclusion,
-        chart_image=chart_image,
-        chart_note=chart_error,
+        chart_images=chart_images,
         outline=outline,
         chart_selections=selections,
         custom_sections=normalized_custom_sections,
+        chart_dataset_names=chart_dataset_names,
+        data_sources=data_sources,
     )
     step = next((item for item in steps if item.key == "report"), None)
     if step is not None:
@@ -254,6 +286,7 @@ def _regenerate_report(
             "html_path": bundle["html_path"],
             "manifest_path": bundle["manifest_path"],
             "chart_path": bundle["chart_path"],
+            "chart_paths": bundle["chart_paths"],
             "chart_error": chart_error,
             "selection_id": selection.id if selection is not None else None,
             "bytes": bundle["bytes"],
@@ -307,7 +340,7 @@ def create_pipeline_run(
         options["custom_sections"] = normalized_custom_sections
     run = create_run(session, dataset, options=options)
     if payload.auto_start:
-        background_tasks.add_task(run_pipeline, run.id)
+        background_tasks.add_task(schedule_run, run.id)
     return pipeline_detail(session, run)
 
 
@@ -482,7 +515,7 @@ def get_report_package(
 def get_pipeline_report(
     run_id: str,
     session: DbSession,
-    format: str = Query(default="md", pattern="^(md|html|pdf)$"),
+    format: str = Query(default="md", pattern="^(md|html|pdf|docx)$"),
 ) -> Response:
     run = _run_or_404(session, run_id)
     step = _report_step_or_404(session, run)
@@ -514,6 +547,21 @@ def get_pipeline_report(
                     f'attachment; filename="{_report_export_name(session, run, step, "html")}"'
                 )
             },
+        )
+    if format == "docx":
+        md_path = Path(str(output.get("path") or ""))
+        if not md_path.is_file():
+            bundle = _regenerate_report(session, run, language="zh", include_chart=False)
+            md_path = Path(str(bundle["md_path"]))
+        docx_path = report_service.build_report_docx(
+            md_path.read_text(encoding="utf-8"),
+            md_path.parent,
+            md_path.parent / f"report_{run.id}.docx",
+        )
+        return FileResponse(
+            docx_path,
+            media_type=("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            filename=_report_export_name(session, run, step, "docx"),
         )
     html_path = Path(str(output.get("html_path") or ""))
     if not html_path.is_file():
@@ -645,6 +693,7 @@ def regenerate_pipeline_report(
             "markdown": f"/api/pipeline-runs/{run.id}/report?format=md",
             "html": f"/api/pipeline-runs/{run.id}/report?format=html",
             "pdf": f"/api/pipeline-runs/{run.id}/report?format=pdf",
+            "docx": f"/api/pipeline-runs/{run.id}/report?format=docx",
             **bundle,
         },
     }
@@ -671,7 +720,7 @@ def resume_pipeline_run(
         resume_run(session, run)
     except PipelineStateError as exc:
         _raise_state(exc)
-    background_tasks.add_task(run_pipeline, run.id)
+    background_tasks.add_task(schedule_run, run.id)
     return pipeline_detail(session, run)
 
 
@@ -682,6 +731,10 @@ def cancel_pipeline_run(run_id: str, session: DbSession) -> dict[str, Any]:
         cancel_run(session, run)
     except PipelineStateError as exc:
         _raise_state(exc)
+    if run.status != "cancelled":
+        from advp.tasks import TASK_COORDINATOR
+
+        TASK_COORDINATOR.cancel("pipeline", run.id)
     return pipeline_detail(session, run)
 
 
@@ -703,7 +756,7 @@ def retry_pipeline_step(
         retry_step(session, run, step)
     except PipelineStateError as exc:
         _raise_state(exc)
-    background_tasks.add_task(run_pipeline, run.id)
+    background_tasks.add_task(schedule_run, run.id)
     return pipeline_detail(session, run)
 
 
@@ -737,5 +790,5 @@ def rerun_pipeline_step(
         target_id=child.id,
         detail={"source_run_id": run.id, "from_step": step.key},
     )
-    background_tasks.add_task(run_pipeline, child.id)
+    background_tasks.add_task(schedule_run, child.id)
     return pipeline_detail(session, child)

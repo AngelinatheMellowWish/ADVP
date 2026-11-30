@@ -16,7 +16,9 @@ from advp import geometry3d, render3d
 from advp.config import get_settings
 from advp.models import Dataset, SceneDocumentRow
 
-TRAME_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "trame_viewer.py"
+_SOURCE_TRAME = Path(__file__).resolve().parents[2] / "scripts" / "trame_viewer.py"
+_PACKAGE_TRAME = Path(__file__).resolve().parent / "workers" / "trame_viewer.py"
+TRAME_SCRIPT = _SOURCE_TRAME if _SOURCE_TRAME.is_file() else _PACKAGE_TRAME
 
 
 class TrameError(Exception):

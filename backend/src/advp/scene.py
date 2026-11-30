@@ -324,6 +324,18 @@ def _validate_scene(scene: SceneDocument, dataset: Dataset) -> None:
         if axis and axis not in available:
             raise SceneError("unknown_field", f"coordinate field {axis!r} does not exist")
     geometry = scene.geometry
+    if dataset.kind == "table" and geometry.type in {"points", "surface"}:
+        semantic_types = _dataset_semantic_types(dataset)
+        for axis in (
+            scene.data.coordinates.x,
+            scene.data.coordinates.y,
+            scene.data.coordinates.z,
+        ):
+            if axis and semantic_types.get(axis) not in {"integer", "number", "duration"}:
+                raise SceneError(
+                    "invalid_coordinate",
+                    f"coordinate field {axis!r} must be numeric",
+                )
     if geometry.dimensions is not None and len(geometry.dimensions) not in (2, 3):
         raise SceneError("invalid_geometry", "geometry.dimensions must have 2 or 3 values")
     for values in (geometry.spacing, geometry.origin):
@@ -368,6 +380,15 @@ def _dataset_fields(dataset: Dataset) -> set[str]:
         return {name for name in names if name}
     return {
         str(column.get("name"))
+        for column in schema.get("columns", [])
+        if isinstance(column, dict) and column.get("name")
+    }
+
+
+def _dataset_semantic_types(dataset: Dataset) -> dict[str, str]:
+    schema = dataset.schema_json or {}
+    return {
+        str(column.get("name")): str(column.get("semantic_type") or "")
         for column in schema.get("columns", [])
         if isinstance(column, dict) and column.get("name")
     }

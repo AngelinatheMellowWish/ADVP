@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import {
   getLifecycle,
@@ -10,6 +11,7 @@ import { errorMessage } from '../api/projects'
 type Modal = 'confirm' | 'warning' | null
 
 export function ShutdownControl() {
+  const { t } = useTranslation()
   const [lifecycle, setLifecycle] = useState<LifecycleState | null>(null)
   const [modal, setModal] = useState<Modal>(null)
   const [busy, setBusy] = useState(false)
@@ -33,14 +35,16 @@ export function ShutdownControl() {
   useEffect(() => {
     if (!lifecycle?.shutdown_enabled || closed) return
     const handler = (event: BeforeUnloadEvent) => {
-      const message = '关闭页面不会停止 ADVP 本地服务；如需释放资源，请先点击“关闭本地服务”。'
+      const message = t('lifecycle.beforeUnload', {
+        defaultValue: '关闭页面不会停止 ADVP 本地服务；如需释放资源，请先点击“关闭本地服务”。',
+      })
       event.preventDefault()
       event.returnValue = message
       return message
     }
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
-  }, [lifecycle, closed])
+  }, [lifecycle, closed, t])
 
   async function open() {
     setError(null)
@@ -79,9 +83,17 @@ export function ShutdownControl() {
     return (
       <div className="shutdown-overlay" role="status">
         <div className="shutdown-modal">
-          <h2>服务已关闭</h2>
-          <p>ADVP 本地后端已停止，可关闭此页面。</p>
-          <p className="muted">工程与数据仍保存在 `%USERPROFILE%\.advp`。</p>
+          <h2>{t('lifecycle.closedTitle', { defaultValue: '服务已关闭' })}</h2>
+          <p>
+            {t('lifecycle.closedBody', {
+              defaultValue: 'ADVP 本地后端已停止，可关闭此页面。',
+            })}
+          </p>
+          <p className="muted">
+            {t('lifecycle.closedHint', {
+              defaultValue: '工程与数据仍保存在 %USERPROFILE%\\.advp。',
+            })}
+          </p>
         </div>
       </div>
     )
@@ -94,8 +106,8 @@ export function ShutdownControl() {
   return (
     <>
       <div className="app-lifecycle">
-        <button className="button danger" type="button" onClick={() => void open()}>
-          关闭本地服务
+        <button className="btn danger" type="button" onClick={() => void open()}>
+          {t('lifecycle.button', { defaultValue: '关闭本地服务' })}
         </button>
       </div>
       {error ? (
@@ -108,56 +120,95 @@ export function ShutdownControl() {
           <div className="shutdown-modal" role="dialog" aria-modal="true">
             {modal === 'warning' ? (
               <>
-                <h2>仍有 {tasks.total} 个任务在运行</h2>
-                <p>关闭会中断以下任务，未落盘的状态可能丢失：</p>
+                <h2>
+                  {t('lifecycle.warningTitle', {
+                    count: tasks.total,
+                    defaultValue: '仍有 {{count}} 个任务在运行',
+                  })}
+                </h2>
+                <p>
+                  {t('lifecycle.warningBody', {
+                    defaultValue: '关闭会中断以下任务，未落盘的状态可能丢失：',
+                  })}
+                </p>
                 <ul className="shutdown-counts">
-                  <li>管线：{tasks.pipelines}</li>
-                  <li>导出：{tasks.exports}</li>
-                  <li>3D 渲染：{tasks.render_jobs}</li>
-                  <li>实时流：{tasks.live_streams}</li>
+                  <li>
+                    {t('lifecycle.pipelines', {
+                      count: tasks.pipelines,
+                      defaultValue: '管线：{{count}}',
+                    })}
+                  </li>
+                  <li>
+                    {t('lifecycle.exports', {
+                      count: tasks.exports,
+                      defaultValue: '导出：{{count}}',
+                    })}
+                  </li>
+                  <li>
+                    {t('lifecycle.renderJobs', {
+                      count: tasks.render_jobs,
+                      defaultValue: '3D 渲染：{{count}}',
+                    })}
+                  </li>
+                  <li>
+                    {t('lifecycle.liveStreams', {
+                      count: tasks.live_streams,
+                      defaultValue: '实时流：{{count}}',
+                    })}
+                  </li>
                 </ul>
                 <div className="shutdown-actions">
                   <button
-                    className="button ghost"
+                    className="btn"
                     type="button"
                     disabled={busy}
                     onClick={() => setModal(null)}
                   >
-                    取消
+                    {t('lifecycle.cancel', { defaultValue: '取消' })}
                   </button>
                   <button
-                    className="button danger"
+                    className="btn danger"
                     type="button"
                     disabled={busy}
                     onClick={() => void confirm(true)}
                   >
-                    仍然关闭
+                    {t('lifecycle.force', { defaultValue: '仍然关闭' })}
                   </button>
                 </div>
               </>
             ) : (
               <>
-                <h2>关闭 ADVP 本地服务？</h2>
-                <p>关闭后将停止后端进程；工程与已有数据会保留。</p>
+                <h2>
+                  {t('lifecycle.confirmTitle', {
+                    defaultValue: '关闭 ADVP 本地服务？',
+                  })}
+                </h2>
+                <p>
+                  {t('lifecycle.confirmBody', {
+                    defaultValue: '关闭后将停止后端进程；工程与已有数据会保留。',
+                  })}
+                </p>
                 <p className="muted">
-                  关闭浏览器页面不会停止服务，此操作才会释放本地资源。
+                  {t('lifecycle.confirmHint', {
+                    defaultValue: '关闭浏览器页面不会停止服务，此操作才会释放本地资源。',
+                  })}
                 </p>
                 <div className="shutdown-actions">
                   <button
-                    className="button ghost"
+                    className="btn"
                     type="button"
                     disabled={busy}
                     onClick={() => setModal(null)}
                   >
-                    取消
+                    {t('lifecycle.cancel', { defaultValue: '取消' })}
                   </button>
                   <button
-                    className="button danger"
+                    className="btn danger"
                     type="button"
                     disabled={busy}
                     onClick={() => void confirm(false)}
                   >
-                    关闭服务
+                    {t('lifecycle.confirm', { defaultValue: '关闭服务' })}
                   </button>
                 </div>
               </>

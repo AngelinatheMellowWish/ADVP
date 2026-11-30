@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from advp import __version__, import_jobs, render3d
+from advp import __version__, import_jobs, live
 from advp.api.audit import router as audit_router
 from advp.api.calculated import router as calculated_router
 from advp.api.charts import router as charts_router
@@ -30,11 +30,14 @@ from advp.api.health import router as health_router
 from advp.api.imaging import router as imaging_router
 from advp.api.import_jobs import router as import_jobs_router
 from advp.api.live import router as live_router
+from advp.api.monitor import router as monitor_router
 from advp.api.notifications import router as notifications_router
 from advp.api.pipelines import router as pipelines_router
 from advp.api.projects import router as projects_router
 from advp.api.providers import router as providers_router
 from advp.api.quality import router as quality_router
+from advp.api.raw_logs import router as raw_logs_router
+from advp.api.recipes import router as recipes_router
 from advp.api.render3d import router as render3d_router
 from advp.api.sample import router as sample_router
 from advp.api.scenes import router as scenes_router
@@ -55,6 +58,7 @@ from advp.instance_lock import InstanceLock
 from advp.logging_config import configure_logging
 from advp.read_only import ReadOnlyMiddleware, configure_read_only, reset_read_only
 from advp.security import SecurityMiddleware
+from advp.tasks import TASK_COORDINATOR
 
 
 @asynccontextmanager
@@ -73,15 +77,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if acquired:
             init_db()
             with get_session() as session:
-                render3d.recover_jobs(session)
-                import_jobs.recover_import_jobs(session)
-                import_jobs.resume_pending_import_jobs(session)
+                TASK_COORDINATOR.recover(session)
         logging.getLogger("advp").info(
             "service_started",
             extra={"version": __version__, "host": settings.host, "port": settings.port},
         )
         yield
     finally:
+        TASK_COORDINATOR.shutdown()
+        live.MANAGER.shutdown()
         import_jobs.shutdown_import_jobs()
         try:
             lock.release()
@@ -116,6 +120,7 @@ def create_app() -> FastAPI:
     app.include_router(system_router, prefix="/api")
     app.include_router(status_router, prefix="/api")
     app.include_router(tasks_router, prefix="/api")
+    app.include_router(monitor_router, prefix="/api")
     app.include_router(notifications_router, prefix="/api")
     app.include_router(audit_router, prefix="/api")
     app.include_router(diagnostics_router, prefix="/api")
@@ -130,7 +135,9 @@ def create_app() -> FastAPI:
     app.include_router(import_jobs_router, prefix="/api")
     app.include_router(cleaning_router, prefix="/api")
     app.include_router(quality_router, prefix="/api")
+    app.include_router(raw_logs_router, prefix="/api")
     app.include_router(costs_router, prefix="/api")
+    app.include_router(recipes_router, prefix="/api")
     app.include_router(pipelines_router, prefix="/api")
     app.include_router(providers_router, prefix="/api")
     app.include_router(render3d_router, prefix="/api")

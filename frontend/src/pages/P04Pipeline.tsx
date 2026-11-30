@@ -35,6 +35,11 @@ import { useProject } from '../app/projectContext'
 import { ChartFigure } from '../components/ChartFigure'
 import { PipelineEventLog } from '../components/PipelineEventLog'
 import { PipelineTimeline, type TimelineStep } from '../components/PipelineTimeline'
+import { RecipePanel } from '../components/RecipePanel'
+import { FooterNote } from '../components/ui/FooterNote'
+import { PageHeader } from '../components/ui/PageHeader'
+import { Pill } from '../components/ui/Pill'
+import { SplitLayout } from '../components/ui/SplitLayout'
 
 const STEP_KEYS = [
   'extract',
@@ -455,23 +460,20 @@ export function P04Pipeline() {
 
   return (
     <section className="page pipeline-page" data-testid="page-p04">
-      <header className="pipeline-head">
-        <div>
-          <h1>{dataset?.name ?? t('pipelinePage.title')}</h1>
-          <p className="muted">
-            {t('pipelinePage.source')}: {dataset?.format ?? '—'} ·{' '}
-            {t('pipelinePage.startedAt')}:{' '}
-            {run?.started_at ? new Date(run.started_at).toLocaleString() : '—'} ·{' '}
-            {t('pipelinePage.estimatedCost')}: {estimatedCost.toFixed(6)}
-          </p>
-        </div>
-        <div className="pipeline-head-status">
-          <span className={`status-pill status-${runStatus}`}>
+      <PageHeader
+        eyebrow={t('pipelinePage.eyebrow')}
+        title={dataset?.name ?? t('pipelinePage.title')}
+        description={`${t('pipelinePage.source')}: ${dataset?.format ?? '—'} · ${t(
+          'pipelinePage.startedAt',
+        )}: ${
+          run?.started_at ? new Date(run.started_at).toLocaleString() : '—'
+        } · ${t('pipelinePage.estimatedCost')}: ${estimatedCost.toFixed(6)}`}
+        actions={
+          <Pill tone="violet">
             {t(`pipelinePage.status.${runStatus}`, { defaultValue: runStatus })}
-          </span>
-          {run ? <span className="muted">{run.current_step ?? run.id}</span> : null}
-        </div>
-      </header>
+          </Pill>
+        }
+      />
 
       {error ? (
         <p className="error-text" role="alert">
@@ -481,7 +483,7 @@ export function P04Pipeline() {
       {streamError ? <p className="notice">{t('pipelinePage.eventStreamError')}</p> : null}
       {loading ? <p className="muted">{t('pipelinePage.loading')}</p> : null}
 
-      <div className="pipeline-layout">
+      <SplitLayout variant="2-1" className="pipeline-layout">
         <div className="pipeline-main">
           <section className="card">
             <div className="pipeline-run-head">
@@ -588,6 +590,16 @@ export function P04Pipeline() {
         </div>
 
         <aside className="pipeline-side">
+          <RecipePanel
+            projectId={projectId ?? null}
+            datasetId={datasetId}
+            run={run}
+            onRunCreated={(value) => {
+              setRun(value)
+              updateParams(value.id)
+            }}
+          />
+
           <section className="card">
             <h2>{t('pipelinePage.detail')}</h2>
             <p className="muted">
@@ -724,7 +736,14 @@ export function P04Pipeline() {
             </section>
           )}
         </aside>
-      </div>
+      </SplitLayout>
+
+      <FooterNote
+        left={`ADVP · ${t('pipelinePage.timeline')} · ${
+          run?.current_step ?? '—'
+        }`}
+        right={t('pipelinePage.estimatedCost')}
+      />
 
       {top3Open && selection ? (
         <div

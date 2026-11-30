@@ -10,9 +10,17 @@ import {
 } from '../api/settings'
 import { getAbout, type AboutInfo } from '../api/system'
 import { checkForUpdate, type UpdateCheck } from '../api/updates'
-import { CleanupPanel } from '../components/CleanupPanel'
 import { LicensePanel } from '../components/LicensePanel'
 import { SettingsSection } from '../components/SettingsSection'
+import { AboutColumn } from '../components/settings/AboutColumn'
+import { DeveloperPanel } from '../components/settings/DeveloperPanel'
+import { RepositoryPanel } from '../components/settings/RepositoryPanel'
+import { SettingsColumn } from '../components/settings/SettingsColumn'
+import { FooterNote } from '../components/ui/FooterNote'
+import { PageHeader } from '../components/ui/PageHeader'
+import { Pill } from '../components/ui/Pill'
+import { SettingRow } from '../components/ui/SettingRow'
+import { SplitLayout } from '../components/ui/SplitLayout'
 
 type FieldType = 'text' | 'number' | 'checkbox' | 'select'
 
@@ -58,6 +66,7 @@ const FIELDS: Field[] = [
     options: ['INFO', 'DEBUG', 'WARN'],
   },
   { key: 'log_redaction', section: 'security', type: 'checkbox' },
+  { key: 'monitor_auto_open', section: 'security', type: 'checkbox' },
   { key: 'default_provider_id', section: 'ai', type: 'text' },
   { key: 'global_budget', section: 'ai', type: 'number' },
   { key: 'monthly_budget', section: 'ai', type: 'number' },
@@ -208,186 +217,215 @@ export function P10Settings() {
     }
   }
 
+  function renderControl(field: Field) {
+    const label = t(`settingsPage.fields.${field.key}`)
+    if (field.type === 'checkbox') {
+      return (
+        <input
+          type="checkbox"
+          aria-label={label}
+          checked={Boolean(values[field.key])}
+          disabled={isEnv(field)}
+          onChange={(event) =>
+            setValues((current) => ({
+              ...current,
+              [field.key]: event.target.checked,
+            }))
+          }
+        />
+      )
+    }
+    if (field.type === 'select') {
+      return (
+        <select
+          className="input"
+          aria-label={label}
+          value={String(values[field.key] ?? '')}
+          disabled={isEnv(field)}
+          onChange={(event) =>
+            setValues((current) => ({
+              ...current,
+              [field.key]: event.target.value,
+            }))
+          }
+        >
+          {field.options?.map((option) => (
+            <option key={option} value={option}>
+              {t(`settingsPage.options.${option}`, { defaultValue: option })}
+            </option>
+          ))}
+        </select>
+      )
+    }
+    return (
+      <input
+        className="input"
+        type={field.type === 'number' ? 'number' : 'text'}
+        aria-label={label}
+        value={String(values[field.key] ?? '')}
+        disabled={isEnv(field)}
+        onChange={(event) =>
+          setValues((current) => ({
+            ...current,
+            [field.key]: event.target.value,
+          }))
+        }
+      />
+    )
+  }
+
   return (
     <section className="page settings-page" data-testid="page-p10">
-      <header className="import-head">
-        <div>
-          <h1>{t('settingsPage.title')}</h1>
-          <p className="muted">{t('settingsPage.hint')}</p>
-        </div>
-        <button className="btn home-primary" type="button" onClick={() => void save()} disabled={busy}>
-          {busy ? t('settingsPage.saving') : t('settingsPage.save')}
-        </button>
-      </header>
-      {error ? <p className="error-text">{error}</p> : null}
-      {message ? <p className="notice">{message}</p> : null}
-
-      <div className="settings-layout">
-        {SECTIONS.map((section) => (
-          <SettingsSection
-            key={section}
-            title={t(`settingsPage.sections.${section}`)}
-            description={t(`settingsPage.sectionHints.${section}`)}
-          >
-            {grouped[section].map((field) => (
-              <label key={field.key} className={field.type === 'checkbox' ? 'checkbox-row' : ''}>
-                <span>
-                  {t(`settingsPage.fields.${field.key}`)}
-                  {isEnv(field) ? <span className="badge">ENV</span> : null}
-                </span>
-                {field.type === 'checkbox' ? (
-                  <input
-                    type="checkbox"
-                    checked={Boolean(values[field.key])}
-                    disabled={isEnv(field)}
-                    onChange={(event) =>
-                      setValues((current) => ({
-                        ...current,
-                        [field.key]: event.target.checked,
-                      }))
-                    }
-                  />
-                ) : field.type === 'select' ? (
-                  <select
-                    className="input"
-                    value={String(values[field.key] ?? '')}
-                    disabled={isEnv(field)}
-                    onChange={(event) =>
-                      setValues((current) => ({
-                        ...current,
-                        [field.key]: event.target.value,
-                      }))
-                    }
-                  >
-                    {field.options?.map((option) => (
-                      <option key={option} value={option}>
-                        {t(`settingsPage.options.${option}`, { defaultValue: option })}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    className="input"
-                    type={field.type === 'number' ? 'number' : 'text'}
-                    value={String(values[field.key] ?? '')}
-                    disabled={isEnv(field)}
-                    onChange={(event) =>
-                      setValues((current) => ({
-                        ...current,
-                        [field.key]: event.target.value,
-                      }))
-                    }
-                  />
-                )}
-              </label>
-            ))}
-            {section === 'analysis' ? (
-              <div className="stack-form" data-testid="default-pipeline-options">
-                <span>{t('settingsPage.fields.default_pipeline_options')}</span>
-                {PIPELINE_KEYS.map((key) => (
-                  <label key={key} className="checkbox-row">
-                    <span>{t(`settingsPage.pipelineOptions.${key}`)}</span>
-                    <input
-                      type="checkbox"
-                      checked={pipelineDefaults[key] !== false}
-                      onChange={(event) =>
-                        setValues((current) => ({
-                          ...current,
-                          default_pipeline_options: {
-                            ...pipelineDefaults,
-                            [key]: event.target.checked,
-                          },
-                        }))
-                      }
-                    />
-                  </label>
-                ))}
-              </div>
-            ) : null}
-          </SettingsSection>
-        ))}
-
-        <SettingsSection
-          title={t('settingsPage.sections.about')}
-          description={t('settingsPage.sectionHints.about')}
-        >
-          <p className="muted">{t('settingsPage.aboutText')}</p>
-          <div className="settings-meta" data-testid="about-runtime">
-            <p>
-              <strong>{t('settingsPage.version')}</strong> {about?.version ?? '—'}
-            </p>
-            <p>
-              <strong>{t('settingsPage.runtime')}</strong>{' '}
-              {about ? `${about.python} · ${about.platform}` : '—'}
-            </p>
-            <p>
-              <strong>{t('settingsPage.repository')}</strong>{' '}
-              {about?.repository.label ?? 'ADVP'}
-            </p>
-            <p>
-              <strong>{t('settingsPage.licenseLabel')}</strong>{' '}
-              {about?.license ?? 'Apache-2.0'}
-            </p>
-          </div>
-          <div className="button-row">
-            <button className="btn" type="button" onClick={() => void runUpdateCheck()} disabled={busy}>
-              {t('settingsPage.checkUpdates')}
-            </button>
-            <a className="btn" href="/api/diagnostics/bundle" download data-testid="diagnostics-link">
-              {t('settingsPage.diagnostics')}
-            </a>
-          </div>
-          {update ? (
-            <p className="muted" data-testid="update-result">
-              {update.available
-                ? t('settingsPage.updateAvailable', { version: update.latest })
-                : t('settingsPage.upToDate', { version: update.current })}
-            </p>
-          ) : null}
-          <LicensePanel />
-        </SettingsSection>
-
-        <SettingsSection
-          title={t('settingsPage.sections.developer')}
-          description={t('settingsPage.sectionHints.developer')}
-        >
-          <p className="muted">{t('settingsPage.developerHint')}</p>
-          <div className="button-row">
+      <PageHeader
+        eyebrow={t('settingsPage.eyebrow')}
+        title={t('settingsPage.title')}
+        description={t('settingsPage.hint')}
+        actions={
+          <>
+            <Pill>{t('settingsPage.localSingleUser')}</Pill>
             <button
               className="btn"
               type="button"
               onClick={() => setResetConfirm(true)}
               disabled={busy}
-              data-testid="settings-reset"
             >
               {t('settingsPage.reset')}
             </button>
-            <a className="btn" href="/api/diagnostics/bundle" download>
-              {t('settingsPage.diagnostics')}
-            </a>
-          </div>
-          {resetConfirm ? (
-            <div className="card" data-testid="settings-reset-confirm">
-              <p className="error-text">{t('settingsPage.resetWarning')}</p>
-              <div className="button-row">
-                <button
-                  className="btn home-primary"
-                  type="button"
-                  onClick={() => void reset()}
-                  disabled={busy}
-                  data-testid="settings-reset-confirm-button"
+            <button
+              className="btn home-primary"
+              type="button"
+              onClick={() => void save()}
+              disabled={busy}
+            >
+              {busy ? t('settingsPage.saving') : t('settingsPage.save')}
+            </button>
+          </>
+        }
+      />
+      {error ? <p className="error-text">{error}</p> : null}
+      {message ? <p className="notice">{message}</p> : null}
+
+      <SplitLayout variant="settings" className="settings-layout">
+        <SettingsColumn>
+          {SECTIONS.map((section) => (
+            <SettingsSection
+              key={section}
+              title={t(`settingsPage.sections.${section}`)}
+              description={t(`settingsPage.sectionHints.${section}`)}
+            >
+              {grouped[section].map((field) => (
+                <SettingRow
+                  key={field.key}
+                  title={
+                    <>
+                      {t(`settingsPage.fields.${field.key}`)}
+                      {isEnv(field) ? <span className="badge">ENV</span> : null}
+                    </>
+                  }
+                  description={t(`settingsPage.fieldHints.${field.key}`)}
                 >
-                  {t('settingsPage.resetConfirm')}
-                </button>
-                <button className="btn" type="button" onClick={() => setResetConfirm(false)}>
-                  {t('common.cancel')}
-                </button>
-              </div>
+                  {renderControl(field)}
+                </SettingRow>
+              ))}
+              {section === 'analysis' ? (
+                <SettingRow
+                  title={t('settingsPage.fields.default_pipeline_options')}
+                  description={t('settingsPage.fieldHints.default_pipeline_options')}
+                >
+                  <div className="stack-form" data-testid="default-pipeline-options">
+                    {PIPELINE_KEYS.map((key) => (
+                      <label key={key} className="checkbox-row">
+                        <span>{t(`settingsPage.pipelineOptions.${key}`)}</span>
+                        <input
+                          type="checkbox"
+                          aria-label={t(`settingsPage.pipelineOptions.${key}`)}
+                          checked={pipelineDefaults[key] !== false}
+                          onChange={(event) =>
+                            setValues((current) => ({
+                              ...current,
+                              default_pipeline_options: {
+                                ...pipelineDefaults,
+                                [key]: event.target.checked,
+                              },
+                            }))
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </SettingRow>
+              ) : null}
+            </SettingsSection>
+          ))}
+        </SettingsColumn>
+
+        <AboutColumn>
+          <SettingsSection
+            title={t('settingsPage.sections.about')}
+            description={t('settingsPage.sectionHints.about')}
+          >
+            <p className="muted">{t('settingsPage.aboutText')}</p>
+            <div className="settings-meta" data-testid="about-runtime">
+              <p>
+                <strong>{t('settingsPage.version')}</strong> {about?.version ?? '—'}
+              </p>
+              <p>
+                <strong>{t('settingsPage.runtime')}</strong>{' '}
+                {about ? `${about.python} · ${about.platform}` : '—'}
+              </p>
+              <p>
+                <strong>{t('settingsPage.repository')}</strong>{' '}
+                {about?.repository.label ?? 'ADVP'}
+              </p>
+              <p>
+                <strong>{t('settingsPage.licenseLabel')}</strong>{' '}
+                {about?.license ?? 'Apache-2.0'}
+              </p>
             </div>
-          ) : null}
-          <CleanupPanel />
-        </SettingsSection>
-      </div>
+            <div className="button-row">
+              <button
+                className="btn"
+                type="button"
+                onClick={() => void runUpdateCheck()}
+                disabled={busy}
+              >
+                {t('settingsPage.checkUpdates')}
+              </button>
+              <a
+                className="btn"
+                href="/api/diagnostics/bundle"
+                download
+                data-testid="diagnostics-link"
+              >
+                {t('settingsPage.diagnostics')}
+              </a>
+            </div>
+            {update ? (
+              <p className="muted" data-testid="update-result">
+                {update.available
+                  ? t('settingsPage.updateAvailable', { version: update.latest })
+                  : t('settingsPage.upToDate', { version: update.current })}
+              </p>
+            ) : null}
+            <LicensePanel />
+          </SettingsSection>
+
+          <RepositoryPanel />
+
+          <DeveloperPanel
+            busy={busy}
+            resetConfirm={resetConfirm}
+            onRequestReset={() => setResetConfirm(true)}
+            onCancelReset={() => setResetConfirm(false)}
+            onConfirmReset={() => void reset()}
+          />
+        </AboutColumn>
+      </SplitLayout>
+
+      <FooterNote
+        left={`ADVP ${about?.version ?? ''} · ${t('settingsPage.localSingleUser')}`}
+        right="10 pages · offline"
+      />
     </section>
   )
 }

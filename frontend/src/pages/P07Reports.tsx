@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
@@ -21,6 +21,21 @@ import { ExportQueue } from '../components/ExportQueue'
 import { ReportCustomSections } from '../components/ReportCustomSections'
 import { ReportOutline } from '../components/ReportOutline'
 import { ReportPreview } from '../components/ReportPreview'
+import { FooterNote } from '../components/ui/FooterNote'
+import { PageHeader } from '../components/ui/PageHeader'
+import { SplitLayout } from '../components/ui/SplitLayout'
+
+function formatBytes(value: number): string {
+  if (!value) return '0 B'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let size = value
+  let unit = 0
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024
+    unit += 1
+  }
+  return unit === 0 ? `${Math.round(size)} B` : `${size.toFixed(1)} ${units[unit]}`
+}
 
 export function P07Reports() {
   const { t } = useTranslation()
@@ -130,17 +145,16 @@ export function P07Reports() {
 
   return (
     <section className="page report-page" data-testid="page-p07">
-      <header className="import-head">
-        <div>
-          <h1>{manifest?.dataset_name ?? t('reportPage.title')}</h1>
-          <p className="muted">
-            {t('reportPage.runLabel')} {runId} · {run?.status ?? '—'}
-          </p>
-        </div>
-        <Link className="btn" to={`/projects/${projectId}/pipeline?run=${runId}`}>
-          {t('reportPage.backToPipeline')}
-        </Link>
-      </header>
+      <PageHeader
+        eyebrow={t('reportPage.eyebrow')}
+        title={manifest?.dataset_name ?? t('reportPage.title')}
+        description={`${t('reportPage.runLabel')} ${runId} · ${run?.status ?? '—'}`}
+        actions={
+          <Link className="btn" to={`/projects/${projectId}/pipeline?run=${runId}`}>
+            {t('reportPage.backToPipeline')}
+          </Link>
+        }
+      />
 
       {error ? (
         <p className="error-text" role="alert">
@@ -149,8 +163,8 @@ export function P07Reports() {
       ) : null}
       {loading ? <p className="muted">{t('reportPage.loading')}</p> : null}
 
-      <div className="report-layout">
-        <aside className="card" aria-label={t('reportPage.outline')}>
+      <SplitLayout variant="3b" className="report-layout">
+        <aside className="card report-outline-column" aria-label={t('reportPage.outline')}>
           <div className="panel-title">
             <div>
               <h2>{t('reportPage.outline')}</h2>
@@ -165,6 +179,7 @@ export function P07Reports() {
           />
         </aside>
 
+        <div className="report-main">
         <section className="card" aria-label={t('reportPage.preview')}>
           <div className="panel-title">
             <h2>{t('reportPage.preview')}</h2>
@@ -193,14 +208,45 @@ export function P07Reports() {
                 const lineage = manifest.chart_lineage?.find(
                   (item) => item.selection_id === selectionId,
                 )
+                const capture = manifest.charts?.find(
+                  (item) => item.selection_id === selectionId,
+                )
+                const blocked = capture && !capture.captured
                 return (
                   <li key={`${selectionId}-${index}`}>
                     <strong>{lineage?.chart_id ?? selectionId}</strong> · {selectionId}
+                    {lineage?.dataset_name ?? lineage?.dataset_id ? (
+                      <span className="muted">
+                        {' '}
+                        · {lineage?.dataset_name ?? lineage?.dataset_id}
+                      </span>
+                    ) : null}
+                    {capture ? (
+                      <span className={blocked ? 'badge' : 'badge'}>
+                        {' '}
+                        {t(
+                          blocked
+                            ? 'reportPage.chartNotEmbedded'
+                            : 'reportPage.chartEmbedded',
+                        )}
+                      </span>
+                    ) : null}
+                    {capture?.note ? (
+                      <span className="muted"> · {capture.note}</span>
+                    ) : null}
                     {lineage?.parent_selection_id ? (
                       <span className="muted">
                         {' '}
                         · {t('reportPage.parentSelection')}: {lineage.parent_selection_id}
                       </span>
+                    ) : null}
+                    {blocked && projectId && lineage?.dataset_id ? (
+                      <Link
+                        className="btn small"
+                        to={`/projects/${projectId}/data?dataset=${lineage.dataset_id}`}
+                      >
+                        {t('reportPage.fixSensitive')}
+                      </Link>
                     ) : null}
                   </li>
                 )
@@ -211,7 +257,51 @@ export function P07Reports() {
           )}
         </section>
 
-        <aside className="card" aria-label={t('reportPage.settings')}>
+        <section
+          className="card"
+          data-testid="report-data-sources"
+          aria-label={t('reportPage.dataSources')}
+        >
+          <h2>{t('reportPage.dataSources')}</h2>
+          {manifest?.data_sources?.length ? (
+            <div className="table-wrap">
+              <table className="preview-table">
+                <thead>
+                  <tr>
+                    <th>{t('reportPage.dataSourceRole')}</th>
+                    <th>{t('reportPage.dataSourceKind')}</th>
+                    <th>{t('reportPage.dataSourceLocation')}</th>
+                    <th>SHA-256</th>
+                    <th>{t('reportPage.dataSourceSize')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {manifest.data_sources.map((source) => (
+                    <tr key={source.dataset_id}>
+                      <td>
+                        {source.role === 'chart'
+                          ? t('reportPage.dataSourceChart')
+                          : t('reportPage.dataSourceWorking')}
+                        <span className="muted"> · {source.name}</span>
+                      </td>
+                      <td>{source.source_kind}</td>
+                      <td>{source.location ?? source.source_path}</td>
+                      <td title={source.sha256}>{source.sha256.slice(0, 12)}…</td>
+                      <td>{formatBytes(source.size_bytes)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted">{t('reportPage.dataSourceEmpty')}</p>
+          )}
+        </section>
+
+        </div>
+
+        <div className="report-side">
+        <section className="card" aria-label={t('reportPage.settings')}>
           <h2>{t('reportPage.settings')}</h2>
           <div className="stack-form">
             <label>
@@ -298,9 +388,12 @@ export function P07Reports() {
             <a className="btn" href={reportDownloadUrl(runId, 'html')}>
               {t('reportPage.downloadHtml')}
             </a>
-            <a className="btn" href={reportDownloadUrl(runId, 'pdf')}>
-              {t('reportPage.downloadPdf')}
-            </a>
+        <a className="btn" href={reportDownloadUrl(runId, 'pdf')}>
+          {t('reportPage.downloadPdf')}
+        </a>
+        <a className="btn" href={reportDownloadUrl(runId, 'docx')}>
+          {t('reportPage.downloadDocx')}
+        </a>
           </div>
           <div className="inline-form">
             <a
@@ -312,10 +405,17 @@ export function P07Reports() {
             </a>
           </div>
           <p className="muted">{t('reportPage.packageHint')}</p>
-        </aside>
+        </section>
 
-        <ExportQueue projectId={projectId} runId={runId} refreshKey={queueRefresh} />
-      </div>
+          <ExportQueue projectId={projectId} runId={runId} refreshKey={queueRefresh} />
+        </div>
+      </SplitLayout>
+
+      <FooterNote
+        left={`ADVP · ${t('reportPage.title')}`}
+        right={runId}
+      />
     </section>
   )
 }
+

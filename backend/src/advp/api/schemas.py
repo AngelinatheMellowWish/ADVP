@@ -190,12 +190,22 @@ class RemoteAuth(BaseModel):
     value: str | None = None
 
 
+class StreamDecodeOptions(BaseModel):
+    message_format: Literal["auto", "json", "jsonl", "csv", "protobuf"] = "auto"
+    csv_delimiter: str = Field(default=",", max_length=1)
+    protobuf_descriptor_b64: str | None = None
+    protobuf_message_type: str | None = None
+    schema_registry_url: str | None = None
+    schema_registry_subject: str | None = None
+
+
 class WebSocketRequest(BaseModel):
     url: str = Field(min_length=1)
     headers: dict[str, str] = Field(default_factory=dict)
     auth: RemoteAuth | None = None
     max_messages: int = Field(default=100, ge=1, le=1000)
     timeout: float = Field(default=10.0, ge=1, le=120)
+    decode: StreamDecodeOptions = Field(default_factory=lambda: StreamDecodeOptions())
 
 
 class WebSocketImportRequest(WebSocketRequest):
@@ -215,6 +225,7 @@ class KafkaRequest(BaseModel):
     sasl_username: str | None = None
     sasl_password: SecretStr | None = None
     ssl_ca_location: str | None = None
+    decode: StreamDecodeOptions = Field(default_factory=lambda: StreamDecodeOptions())
 
 
 class KafkaImportRequest(KafkaRequest):
@@ -243,6 +254,7 @@ class LiveSessionCreate(BaseModel):
     sasl_password: SecretStr | None = None
     ssl_ca_location: str | None = None
     max_messages: int = Field(default=1000, ge=10, le=5000)
+    decode: StreamDecodeOptions = Field(default_factory=lambda: StreamDecodeOptions())
     sample_interval_ms: int = Field(default=0, ge=0, le=60000)
     timeout: float = Field(default=10.0, ge=1, le=120)
 
@@ -426,6 +438,7 @@ class DatasetSummary(BaseModel):
     column_count: int
     sampled: bool
     quality_score: int
+    derived: bool
     created_at: datetime
     updated_at: datetime
 
@@ -661,6 +674,26 @@ class ProviderTestResponse(BaseModel):
 class ProviderModelsResponse(BaseModel):
     models: list[str]
     latency_ms: float
+
+
+class ProviderCapabilitiesResponse(BaseModel):
+    provider_id: str
+    kind: str
+    model: str
+    source: str = "matrix"
+    capabilities: dict[str, str]
+    latency_ms: float | None = None
+    models_supported: bool | None = None
+    message: str | None = None
+
+
+class ProviderSecurityStatus(BaseModel):
+    credential_storage: str
+    log_redaction: bool
+    full_egress_requires_confirmation: bool
+    key_scan: str
+    providers_with_key: int
+    providers_without_key: int
 
 
 class ProviderUsageSummary(BaseModel):
@@ -916,6 +949,7 @@ class ImportJobDetail(BaseModel):
     status: str
     stage: str
     progress: float
+    progress_percent: float | None = None
     message: str | None
     payload: dict[str, Any]
     result_dataset_id: str | None
@@ -1039,6 +1073,7 @@ class Eu2SettingsPatch(BaseModel):
     log_retention_days: Literal[7, 14, 30] | None = None
     log_level: Literal["INFO", "DEBUG", "WARN"] | None = None
     log_redaction: bool | None = None
+    monitor_auto_open: bool | None = None
     update_channel: Literal["stable", "beta"] | None = None
 
     @model_validator(mode="before")

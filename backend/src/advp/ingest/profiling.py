@@ -14,6 +14,11 @@ ID_CARD_RE = re.compile(r"^\d{17}[\dXx]$")
 ADDRESS_RE = re.compile(r"(省|市|区|县|路|街|号|村|镇|小区|大道)")
 NUMBER_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?$")
 URL_RE = re.compile(r"^https?://", re.IGNORECASE)
+YEAR_MONTH_RE = re.compile(r"^\d{4}[-/](?:0?[1-9]|1[0-2])$")
+DATE_RE = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}$")
+TEXTUAL_SEMANTIC_TYPES = frozenset(
+    {"string", "categorical", "unknown", "email", "phone", "id_card_number", "address", "url"}
+)
 
 SENSITIVE_NAME_HINTS: dict[str, tuple[str, ...]] = {
     "email": ("email", "mail", "邮箱", "电子邮件"),
@@ -103,6 +108,8 @@ def infer_semantic_type(series: pl.Series, name: str) -> str:
                 return "address"
             if sum(1 for value in values if URL_RE.match(value)) / len(values) >= 0.6:
                 return "url"
+            if _ratio(values, YEAR_MONTH_RE) >= 0.9 or _ratio(values, DATE_RE) >= 0.9:
+                return "date"
         unique = series.drop_nulls().n_unique()
         if unique <= max(20, int(rows * 0.05)):
             return "categorical"
@@ -124,7 +131,7 @@ def detect_sensitive(series: pl.Series, name: str, semantic_type: str) -> tuple[
     """Return whether a column is likely sensitive and its category."""
     kind = _sensitive_kind(name, semantic_type)
     values = _string_values(series)
-    if kind is None and values:
+    if kind is None and values and semantic_type in TEXTUAL_SEMANTIC_TYPES:
         if _ratio(values, EMAIL_RE) >= 0.6:
             kind = "email"
         elif _ratio(values, ID_CARD_RE) >= 0.8:
@@ -327,6 +334,131 @@ def _append_issue(
     )
 
 
+def _candidate_time_columns(columns: list[dict[str, Any]]) -> list[str]:
+    """Return time-like columns, preferring inferred temporal types."""
+    candidates: list[str] = []
+    for column in columns:
+        if column.get("semantic_type") in {"date", "datetime", "time"}:
+            candidates.append(str(column.get("name")))
+    hints = ("year", "年", "date", "日期", "time", "时间", "month", "月")
+    for column in columns:
+        name = str(column.get("name"))
+        if name in candidates:
+            continue
+        lower = name.lower()
+        if any(hint in lower for hint in hints):
+            candidates.append(name)
+    return candidates
+
+
+def _period_expr(series: pl.Series) -> pl.Expr:
+    """Build an expression extracting a bounded 1900-2100 year label."""
+    dtype = str(series.dtype)
+    column = pl.col(series.name)
+    if dtype.startswith(("Datetime", "Date")):
+        period = column.dt.year().cast(pl.Utf8)
+    elif dtype.startswith(("Int", "UInt")):
+        period = column.cast(pl.Utf8)
+    else:
+        period = column.cast(pl.Utf8, strict=False).str.extract(r"^(\d{4})", 1)
+    as_int = period.cast(pl.Int32, strict=False)
+    return pl.when((as_int >= 1900) & (as_int <= 2100)).then(period).otherwise(None)
+
+
+def _missingness_pattern(
+    frame: pl.DataFrame,
+    columns: list[dict[str, Any]],
+    *,
+    max_fields: int = 30,
+) -> dict[str, Any]:
+    """Build a year x field missingness matrix for the quality view."""
+    if frame.height == 0 or not columns:
+        return {
+            "time_column": None,
+            "periods": [],
+            "fields": [],
+            "cells": [],
+            "reason": "empty",
+        }
+    null_columns = [column for column in columns if int(column.get("null_count") or 0) > 0]
+    if not null_columns:
+        return {
+            "time_column": None,
+            "periods": [],
+            "fields": [],
+            "cells": [],
+            "reason": "no_missing_values",
+        }
+    for name in _candidate_time_columns(columns):
+        if name not in frame.columns:
+            continue
+        period_expr = _period_expr(frame[name])
+        periods = frame.select(period_expr.alias("__period")).to_series()
+        distinct = periods.drop_nulls().unique().sort()
+        if distinct.len() < 2:
+            continue
+        period_values = [str(value) for value in distinct.to_list()]
+        ordered_fields = sorted(
+            null_columns,
+            key=lambda column: float(column.get("null_rate") or 0),
+            reverse=True,
+        )
+        field_names = [str(column["name"]) for column in ordered_fields[:max_fields]]
+        cells: list[dict[str, Any]] = []
+        total_missing = 0
+        total_cells = 0
+        for field in field_names:
+            if field not in frame.columns:
+                continue
+            aggregated = (
+                frame.select(
+                    period_expr.alias("__period"),
+                    pl.col(field).is_null().alias("__missing"),
+                )
+                .drop_nulls("__period")
+                .group_by("__period")
+                .agg(
+                    pl.col("__missing").sum().alias("missing"),
+                    pl.len().alias("total"),
+                )
+            )
+            by_period = {str(row["__period"]): row for row in aggregated.iter_rows(named=True)}
+            for period in period_values:
+                row = by_period.get(period)
+                missing = int(row["missing"]) if row else 0
+                total = int(row["total"]) if row else 0
+                cells.append(
+                    {
+                        "period": period,
+                        "field": field,
+                        "missing": missing,
+                        "total": total,
+                        "rate": round(missing / total, 4) if total else 0.0,
+                    }
+                )
+                total_missing += missing
+                total_cells += total
+        return {
+            "time_column": name,
+            "periods": period_values,
+            "fields": field_names,
+            "cells": cells,
+            "truncated": len(null_columns) > len(field_names),
+            "overall": {
+                "missing_cells": total_missing,
+                "total_cells": total_cells,
+                "rate": round(total_missing / total_cells, 4) if total_cells else 0.0,
+            },
+        }
+    return {
+        "time_column": None,
+        "periods": [],
+        "fields": [],
+        "cells": [],
+        "reason": "no_time_column",
+    }
+
+
 def profile_frame(
     frame: pl.DataFrame,
     *,
@@ -465,6 +597,7 @@ def profile_frame(
         "duplicate_rows": duplicate_rows,
         "columns": columns,
         "issues": issues,
+        "missingness": _missingness_pattern(frame, columns),
         "summary": {
             "missing_cells": missing_cells,
             "sensitive_columns": sensitive_names,

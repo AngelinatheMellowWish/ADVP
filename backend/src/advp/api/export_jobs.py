@@ -56,7 +56,7 @@ def create_export(
         )
     except export_jobs.ExportJobError as exc:
         _raise_job(exc)
-    background_tasks.add_task(export_jobs.run_job, row.id)
+    background_tasks.add_task(export_jobs.schedule_job, row.id)
     return export_jobs.job_dict(row)
 
 
@@ -77,7 +77,7 @@ def create_report_export(
         )
     except export_jobs.ExportJobError as exc:
         _raise_job(exc)
-    background_tasks.add_task(export_jobs.run_job, row.id)
+    background_tasks.add_task(export_jobs.schedule_job, row.id)
     return export_jobs.job_dict(row)
 
 
@@ -98,7 +98,7 @@ def create_selection_export(
         )
     except export_jobs.ExportJobError as exc:
         _raise_job(exc)
-    background_tasks.add_task(export_jobs.run_job, row.id)
+    background_tasks.add_task(export_jobs.schedule_job, row.id)
     return export_jobs.job_dict(row)
 
 
@@ -148,7 +148,7 @@ def retry_export_job(
         export_jobs.retry_job(session, row)
     except export_jobs.ExportJobError as exc:
         _raise_job(exc)
-    background_tasks.add_task(export_jobs.run_job, row.id)
+    background_tasks.add_task(export_jobs.schedule_job, row.id)
     return export_jobs.job_dict(row)
 
 

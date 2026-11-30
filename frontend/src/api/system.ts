@@ -99,6 +99,22 @@ export function getAbout(): Promise<AboutInfo> {
   return request<AboutInfo>('/api/system/about')
 }
 
+export type RepositoryInfo = {
+  redacted: boolean
+  public_repo: string
+  private_repo: string
+  branch_protection: string
+  ci: string
+  security: string
+  commit_convention: string
+}
+
+export function getRepository(reveal = false): Promise<RepositoryInfo> {
+  return request<RepositoryInfo>(
+    `/api/system/repository${reveal ? '?reveal=true' : ''}`,
+  )
+}
+
 export function getLicenseText(): Promise<string> {
   return requestText('/api/system/license')
 }

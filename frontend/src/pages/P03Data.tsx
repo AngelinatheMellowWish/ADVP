@@ -6,17 +6,25 @@ import { computeDatasetAnalysis, type DatasetAnalysis } from '../api/analysis'
 import {
   errorMessage,
   exportSampleCsv,
+  exportSampleParquet,
   getDataset,
   getPreview,
   reprofileDataset,
   updateProfileOverrides,
-  type ColumnProfile,
   type DatasetDetail,
 } from '../api/projects'
 import { listProviders, type Provider } from '../api/providers'
 import { AnalysisCharts } from '../components/AnalysisCharts'
 import { AiContextPreview } from '../components/AiContextPreview'
-import { QualityPanel } from '../components/QualityPanel'
+import { FieldListCard } from '../components/data/FieldListCard'
+import { MissingnessHeatmap } from '../components/data/MissingnessHeatmap'
+import { PreviewTableCard } from '../components/data/PreviewTableCard'
+import { QualityColumn } from '../components/data/QualityColumn'
+import { Card, CardBody, CardHeader } from '../components/ui/Card'
+import { FooterNote } from '../components/ui/FooterNote'
+import { PageHeader } from '../components/ui/PageHeader'
+import { Pill } from '../components/ui/Pill'
+import { SplitLayout } from '../components/ui/SplitLayout'
 
 const PAGE_SIZE = 10
 const TYPE_OVERRIDE_TYPES = ['int', 'float', 'string', 'bool', 'date', 'datetime'] as const
@@ -42,6 +50,7 @@ export function P03Data() {
   const [overrideNotice, setOverrideNotice] = useState<string | null>(null)
   const [exportRows, setExportRows] = useState<'1000' | '10000' | '100000' | 'full'>('1000')
   const [exportConfirm, setExportConfirm] = useState(false)
+  const [pendingFormat, setPendingFormat] = useState<'csv' | 'parquet'>('csv')
   const [exporting, setExporting] = useState(false)
 
   const load = useCallback(() => {
@@ -106,43 +115,6 @@ export function P03Data() {
         : {},
     )
   }, [dataset])
-
-  function statText(value: unknown): string {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100)
-    }
-    return '—'
-  }
-
-  function headerStats(profile: ColumnProfile | undefined): string | null {
-    if (!profile) return null
-    const stats = profile.stats
-    if (['integer', 'number', 'geo_coordinate'].includes(profile.semantic_type)) {
-      if (stats.mean !== undefined || stats.min !== undefined || stats.max !== undefined) {
-        return t('dataPage.headerStatNumeric', {
-          mean: statText(stats.mean),
-          min: statText(stats.min),
-          max: statText(stats.max),
-        })
-      }
-    }
-    if (['date', 'datetime', 'time'].includes(profile.semantic_type)) {
-      if (stats.min !== undefined || stats.max !== undefined) {
-        return t('dataPage.headerStatRange', {
-          min: statText(stats.min),
-          max: statText(stats.max),
-        })
-      }
-    }
-    if (stats.min_length !== undefined || stats.max_length !== undefined) {
-      return t('dataPage.headerStatText', {
-        min: statText(stats.min_length),
-        max: statText(stats.max_length),
-        avg: statText(stats.avg_length),
-      })
-    }
-    return null
-  }
 
   async function changePage(next: number) {
     if (!dataset) return
@@ -232,19 +204,23 @@ export function P03Data() {
     URL.revokeObjectURL(url)
   }
 
-  async function exportCsv(rows: number | 'full') {
+  async function exportSample(rows: number | 'full', parquet = false) {
     if (!dataset) return
     if (rows === 'full' && !exportConfirm) {
+      setPendingFormat(parquet ? 'parquet' : 'csv')
       setExportConfirm(true)
       return
     }
     setExporting(true)
     setError(null)
     try {
-      const blob = await exportSampleCsv(dataset.id, rows)
+      const blob = parquet
+        ? await exportSampleParquet(dataset.id, rows)
+        : await exportSampleCsv(dataset.id, rows)
+      const extension = parquet ? 'parquet' : 'csv'
       downloadBlob(
         blob,
-        `${dataset.name.replace(/[^\w.-]+/g, '-') || 'sample'}-sample.csv`,
+        `${dataset.name.replace(/[^\w.-]+/g, '-') || 'sample'}-sample.${extension}`,
       )
       setExportConfirm(false)
     } catch (caught) {
@@ -290,16 +266,33 @@ export function P03Data() {
 
   return (
     <section className="page data-page" data-testid="page-p03">
-      <header className="import-head">
-        <h1>{dataset?.name ?? t('dataPage.title')}</h1>
-        {dataset ? (
-          <p className="muted">
-            {t('dataPage.rows', { count: dataset.row_count })} ·{' '}
-            {t('dataPage.columns', { count: dataset.column_count })}
-            {dataset.sampled ? ` · ${t('dataPage.sampled')}` : ''}
-          </p>
-        ) : null}
-      </header>
+      <PageHeader
+        eyebrow={t('dataPage.eyebrow')}
+        title={dataset?.name ?? t('dataPage.title')}
+        description={
+          dataset
+            ? `${t('dataPage.rows', { count: dataset.row_count })} · ${t('dataPage.columns', {
+                count: dataset.column_count,
+              })}${dataset.sampled ? ` · ${t('dataPage.sampled')}` : ''}`
+            : undefined
+        }
+        actions={
+          dataset ? (
+            <>
+              <Pill tone="green">{t('dataPage.score', { score: dataset.quality_score })}</Pill>
+              <Link className="btn" to={`/projects/${dataset.project_id}/import`}>
+                {t('dataPage.changeData')}
+              </Link>
+              <Link
+                className="btn home-primary"
+                to={`/projects/${dataset.project_id}/pipeline?dataset=${dataset.id}`}
+              >
+                {t('dataPage.startAnalysis')}
+              </Link>
+            </>
+          ) : undefined
+        }
+      />
 
       {loading ? <p className="muted">{t('dataPage.loading')}</p> : null}
       {error ? (
@@ -309,260 +302,182 @@ export function P03Data() {
       ) : null}
 
       {dataset ? (
-        <div className="data-layout">
-          <div className="data-main">
-            <QualityPanel dataset={dataset} onChanged={() => load()} />
+        <SplitLayout variant="3" className="data-layout">
+          <div className="data-fields">
+            <FieldListCard dataset={dataset} />
 
-            <AnalysisCharts dataset={dataset} analysis={analysis} />
-
-            <section className="card">
-              <h2>{t('dataPage.fieldsTitle')}</h2>
-              <div className="table-wrap">
-                <table className="preview-table">
-                  <thead>
-                    <tr>
-                      <th>{t('dataPage.fieldName')}</th>
-                      <th>{t('dataPage.fieldType')}</th>
-                      <th>{t('dataPage.fieldMissing')}</th>
-                      <th>{t('dataPage.fieldUnique')}</th>
-                      <th>{t('dataPage.fieldSensitive')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dataset.schema_definition.columns.map((column) => {
-                      const profile = dataset.profile.columns.find(
-                        (item) => item.name === column.name,
-                      )
-                      return (
-                        <tr key={column.name}>
-                          <td>{column.name}</td>
-                          <td>{column.semantic_type}</td>
-                          <td>
-                            {profile
-                              ? `${Math.round(profile.null_rate * 1000) / 10}%`
-                              : '—'}
-                          </td>
-                          <td>{profile ? profile.n_unique : column.cardinality}</td>
-                          <td>{profile?.sensitive ? '✓' : '—'}</td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            <section className="card" data-testid="profile-overrides">
-              <h2>{t('dataPage.overridesTitle')}</h2>
-              <p className="muted">{t('dataPage.overridesHint')}</p>
-              <h3>{t('dataPage.sensitiveTitle')}</h3>
-              <div className="override-columns">
-                {dataset.schema_definition.columns.map((column) => (
-                  <label key={column.name} className="override-option">
-                    <input
-                      type="checkbox"
-                      aria-label={t('dataPage.sensitiveColumn', { column: column.name })}
-                      checked={sensitiveColumns.includes(column.name)}
-                      onChange={(event) =>
-                        toggleSensitive(column.name, event.target.checked)
-                      }
-                    />
-                    <span>{column.name}</span>
-                  </label>
-                ))}
-              </div>
-              <h3>{t('dataPage.typeOverridesTitle')}</h3>
-              <div className="override-columns">
-                {dataset.schema_definition.columns.map((column) => (
-                  <label key={column.name} className="override-option">
-                    <span>{column.name}</span>
-                    <select
-                      aria-label={t('dataPage.typeOverrideFor', { column: column.name })}
-                      value={typeOverrides[column.name] ?? ''}
-                      onChange={(event) =>
-                        changeTypeOverride(column.name, event.target.value)
-                      }
-                    >
-                      <option value="">{t('dataPage.typeAuto')}</option>
-                      {TYPE_OVERRIDE_TYPES.map((typeName) => (
-                        <option key={typeName} value={typeName}>
-                          {t(`dataPage.types.${typeName}`)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-              </div>
-              <div className="import-actions">
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={saveOverrides}
-                  disabled={savingOverrides}
-                >
-                  {savingOverrides
-                    ? t('dataPage.savingOverrides')
-                    : t('dataPage.saveOverrides')}
-                </button>
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={recomputeStatistics}
-                  disabled={reprofiling}
-                >
-                  {reprofiling ? t('dataPage.reprofiling') : t('dataPage.reprofile')}
-                </button>
-              </div>
-              {overrideNotice ? (
-                <p className="muted" role="status">
-                  {overrideNotice}
-                </p>
-              ) : null}
-            </section>
-
-            <section className="card">
-              <h2>{t('dataPage.previewTitle')}</h2>
-              <div className="table-wrap">
-                <table className="preview-table">
-                  <thead>
-                    <tr>
-                      {dataset.schema_definition.columns.map((column) => {
-                        const profile = dataset.profile.columns.find(
-                          (item) => item.name === column.name,
-                        )
-                        const stats = headerStats(profile)
-                        return (
-                          <th key={column.name} title={stats ?? undefined}>
-                            <div>{column.name}</div>
-                            {stats ? (
-                              <small
-                                className="muted th-stats"
-                                data-testid={`header-stats-${column.name}`}
-                              >
-                                {stats}
-                              </small>
-                            ) : null}
-                          </th>
-                        )
-                      })}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {previewRows.map((row, index) => (
-                      <tr key={`${page}-${index}`}>
-                        {dataset.schema_definition.columns.map((column) => (
-                          <td key={column.name}>{String(row[column.name] ?? '')}</td>
+            <Card data-testid="profile-overrides">
+              <CardHeader title={t('dataPage.overridesTitle')} />
+              <CardBody>
+                <p className="muted">{t('dataPage.overridesHint')}</p>
+                <h4>{t('dataPage.sensitiveTitle')}</h4>
+                <div className="override-columns">
+                  {dataset.schema_definition.columns.map((column) => (
+                    <label key={column.name} className="override-option">
+                      <input
+                        type="checkbox"
+                        aria-label={t('dataPage.sensitiveColumn', { column: column.name })}
+                        checked={sensitiveColumns.includes(column.name)}
+                        onChange={(event) =>
+                          toggleSensitive(column.name, event.target.checked)
+                        }
+                      />
+                      <span>{column.name}</span>
+                    </label>
+                  ))}
+                </div>
+                <h4>{t('dataPage.typeOverridesTitle')}</h4>
+                <div className="override-columns">
+                  {dataset.schema_definition.columns.map((column) => (
+                    <label key={column.name} className="override-option">
+                      <span>{column.name}</span>
+                      <select
+                        aria-label={t('dataPage.typeOverrideFor', { column: column.name })}
+                        value={typeOverrides[column.name] ?? ''}
+                        onChange={(event) =>
+                          changeTypeOverride(column.name, event.target.value)
+                        }
+                      >
+                        <option value="">{t('dataPage.typeAuto')}</option>
+                        {TYPE_OVERRIDE_TYPES.map((typeName) => (
+                          <option key={typeName} value={typeName}>
+                            {t(`dataPage.types.${typeName}`)}
+                          </option>
                         ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="pagination import-actions">
-                <button
-                  className="btn"
-                  type="button"
-                  aria-label={t('dataPage.previousPage')}
-                  onClick={() => changePage(page - 1)}
-                  disabled={page === 0 || paging}
-                >
-                  {t('dataPage.previousPage')}
-                </button>
-                <span className="muted" data-testid="preview-page">
-                  {t('dataPage.pageInfo', { page: page + 1, total: totalPages })}
-                </span>
-                <button
-                  className="btn"
-                  type="button"
-                  aria-label={t('dataPage.nextPage')}
-                  onClick={() => changePage(page + 1)}
-                  disabled={page + 1 >= totalPages || paging}
-                >
-                  {t('dataPage.nextPage')}
-                </button>
-              </div>
-            </section>
+                      </select>
+                    </label>
+                  ))}
+                </div>
+                <div className="import-actions">
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={saveOverrides}
+                    disabled={savingOverrides}
+                  >
+                    {savingOverrides
+                      ? t('dataPage.savingOverrides')
+                      : t('dataPage.saveOverrides')}
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={recomputeStatistics}
+                    disabled={reprofiling}
+                  >
+                    {reprofiling ? t('dataPage.reprofiling') : t('dataPage.reprofile')}
+                  </button>
+                </div>
+                {overrideNotice ? (
+                  <p className="muted" role="status">
+                    {overrideNotice}
+                  </p>
+                ) : null}
+              </CardBody>
+            </Card>
           </div>
 
-          <aside className="data-side">
-            <section className="card">
-              <h2>{t('dataPage.analysisTitle')}</h2>
-              {analysis ? (
-                <p className="muted">
-                  {t('dataPage.analysisSummary', { size: analysis.sample_size })}
-                </p>
-              ) : (
-                <p className="muted">{t('dataPage.analysisTitle')}</p>
-              )}
-              <div className="import-actions">
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={computeAnalysis}
-                  disabled={computing}
-                >
-                  {computing ? t('dataPage.computing') : t('dataPage.computeAnalysis')}
-                </button>
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() => setShowContext(true)}
-                >
-                  {t('dataPage.aiContext')}
-                </button>
-                <Link
-                  className="btn home-primary"
-                  to={`/projects/${dataset.project_id}/pipeline?dataset=${dataset.id}`}
-                >
-                  {t('dataPage.startAnalysis')}
-                </Link>
-              </div>
-            </section>
+          <div className="data-main">
+            <PreviewTableCard
+              dataset={dataset}
+              rows={previewRows}
+              page={page}
+              totalPages={totalPages}
+              paging={paging}
+              onPage={changePage}
+            />
+            <MissingnessHeatmap profile={dataset.profile} />
+            <AnalysisCharts dataset={dataset} analysis={analysis} />
+          </div>
 
-            <section className="card">
-              <h2>{t('dataPage.exportTitle')}</h2>
-              <p className="muted">{t('dataPage.exportHint')}</p>
-              <label htmlFor="export-rows">{t('dataPage.exportRows')}</label>
-              <select
-                id="export-rows"
-                className="input"
-                value={exportRows}
-                onChange={(event) =>
-                  setExportRows(
-                    event.target.value as '1000' | '10000' | '100000' | 'full',
-                  )
+          <QualityColumn dataset={dataset} onChanged={() => load()}>
+            <Card>
+              <CardHeader
+                title={t('dataPage.analysisTitle')}
+                subtitle={
+                  analysis
+                    ? t('dataPage.analysisSummary', { size: analysis.sample_size })
+                    : undefined
                 }
-              >
-                <option value="1000">{t('dataPage.exportRowOptions.1000')}</option>
-                <option value="10000">{t('dataPage.exportRowOptions.10000')}</option>
-                <option value="100000">{t('dataPage.exportRowOptions.100000')}</option>
-                <option value="full">{t('dataPage.exportRowOptions.full')}</option>
-              </select>
-              <div className="import-actions">
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() =>
-                    void exportCsv(exportRows === 'full' ? 'full' : Number(exportRows))
+              />
+              <CardBody>
+                <div className="import-actions">
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={computeAnalysis}
+                    disabled={computing}
+                  >
+                    {computing ? t('dataPage.computing') : t('dataPage.computeAnalysis')}
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => setShowContext(true)}
+                  >
+                    {t('dataPage.aiContext')}
+                  </button>
+                </div>
+              </CardBody>
+            </Card>
+
+            <Card>
+              <CardHeader title={t('dataPage.exportTitle')} />
+              <CardBody>
+                <p className="muted">{t('dataPage.exportHint')}</p>
+                <label htmlFor="export-rows">{t('dataPage.exportRows')}</label>
+                <select
+                  id="export-rows"
+                  className="input"
+                  value={exportRows}
+                  onChange={(event) =>
+                    setExportRows(
+                      event.target.value as '1000' | '10000' | '100000' | 'full',
+                    )
                   }
-                  disabled={exporting}
                 >
-                  {exporting ? t('dataPage.exporting') : t('dataPage.exportCsv')}
-                </button>
-                <button
-                  className="btn"
-                  type="button"
-                  data-reason="parquet_export_unavailable"
-                  title={t('dataPage.parquetUnavailable')}
-                  disabled
-                >
-                  {t('dataPage.exportParquet')}
-                </button>
-              </div>
-              <p className="muted">{t('dataPage.parquetUnavailable')}</p>
-            </section>
-          </aside>
-        </div>
+                  <option value="1000">{t('dataPage.exportRowOptions.1000')}</option>
+                  <option value="10000">{t('dataPage.exportRowOptions.10000')}</option>
+                  <option value="100000">{t('dataPage.exportRowOptions.100000')}</option>
+                  <option value="full">{t('dataPage.exportRowOptions.full')}</option>
+                </select>
+                <div className="import-actions">
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() =>
+                      void exportSample(exportRows === 'full' ? 'full' : Number(exportRows))
+                    }
+                    disabled={exporting}
+                  >
+                    {exporting ? t('dataPage.exporting') : t('dataPage.exportCsv')}
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() =>
+                      void exportSample(
+                        exportRows === 'full' ? 'full' : Number(exportRows),
+                        true,
+                      )
+                    }
+                    disabled={exporting}
+                  >
+                    {exporting ? t('dataPage.exporting') : t('dataPage.exportParquet')}
+                  </button>
+                </div>
+                <p className="muted">{t('dataPage.exportMaskingNote')}</p>
+              </CardBody>
+            </Card>
+          </QualityColumn>
+        </SplitLayout>
+      ) : null}
+
+      {dataset ? (
+        <FooterNote
+          left={`${t('dataPage.sourceFile')}: ${dataset.source_path}`}
+          right={dataset.source_sha256 ? `SHA-256 ${dataset.source_sha256.slice(0, 12)}…` : undefined}
+        />
       ) : null}
 
       {dataset && showContext ? (
@@ -585,7 +500,7 @@ export function P03Data() {
               <button
                 className="btn home-primary"
                 type="button"
-                onClick={() => void exportCsv('full')}
+                onClick={() => void exportSample('full', pendingFormat === 'parquet')}
                 disabled={exporting}
               >
                 {t('dataPage.exportFullConfirm')}

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
+import os
 import platform
 import sys
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
@@ -52,6 +53,16 @@ class AboutResponse(BaseModel):
     repository: dict[str, str | None]
 
 
+class RepositoryResponse(BaseModel):
+    redacted: bool
+    public_repo: str
+    private_repo: str
+    branch_protection: str
+    ci: str
+    security: str
+    commit_convention: str
+
+
 def _bundled_text(names: tuple[str, ...], fallback: str) -> str:
     roots = [ROOT, *ROOT.parents[:2], Path.cwd(), Path(sys.executable).resolve().parent]
     for root in roots:
@@ -74,6 +85,32 @@ def about() -> dict[str, Any]:
         "platform": platform.platform(),
         "license": "Apache-2.0",
         "repository": {"label": "ADVP", "url": None},
+    }
+
+
+@router.get("/repository", response_model=RepositoryResponse)
+def repository(
+    reveal: bool = Query(False),
+) -> dict[str, Any]:
+    """Return repository and CI labels; redacted unless explicitly revealed."""
+    if not reveal:
+        return {
+            "redacted": True,
+            "public_repo": "ADVP",
+            "private_repo": "redacted",
+            "branch_protection": "redacted",
+            "ci": "redacted",
+            "security": "redacted",
+            "commit_convention": "redacted",
+        }
+    return {
+        "redacted": False,
+        "public_repo": os.getenv("ADVP_PUBLIC_REPO", "ADVP"),
+        "private_repo": os.getenv("ADVP_PRIVATE_REPO", "private"),
+        "branch_protection": "main + PR",
+        "ci": "ruff · mypy · pytest · eslint · tsc · vitest",
+        "security": "gitleaks · Dependabot",
+        "commit_convention": "Conventional Commits",
     }
 
 

@@ -18,6 +18,9 @@ import {
 import { getSystemStatus, type SystemStatus } from '../api/system'
 import { ProjectCard } from '../components/ProjectCard'
 import { SystemStatusCard } from '../components/SystemStatusCard'
+import { FooterNote } from '../components/ui/FooterNote'
+import { Pill } from '../components/ui/Pill'
+import { SplitLayout } from '../components/ui/SplitLayout'
 
 type AuditEventItem = {
   id: string
@@ -283,6 +286,12 @@ export function P01Home() {
     }
   }
 
+  const activeProjectCount = projects.filter((project) => !project.archived).length
+  const datasetTotal = projects.reduce(
+    (total, project) => total + (project.dataset_count ?? 0),
+    0,
+  )
+
   function renderActivityList(entries: ActivityEntry[], testId: string) {
     if (entries.length === 0) {
       return (
@@ -332,6 +341,12 @@ export function P01Home() {
           <p className="home-eyebrow">{t('home.eyebrow')}</p>
           <h1>{t('home.welcomeTitle')}</h1>
           <p className="home-lede">{t('home.welcomeDescription')}</p>
+          <div className="home-suggest">
+            <Pill tone="cyan">{t('home.tags.research3d')}</Pill>
+            <Pill tone="violet">{t('home.tags.volumeFlow')}</Pill>
+            <Pill tone="blue">{t('home.tags.providers')}</Pill>
+            <Pill>{t('home.tags.localFirst')}</Pill>
+          </div>
         </div>
         <div className="home-hero-actions">
           <button className="btn" type="button" onClick={openImport}>
@@ -343,7 +358,36 @@ export function P01Home() {
         </div>
       </header>
 
-      <div className="home-layout">
+      <section className="home-stats" data-testid="home-stats" aria-label={t('home.stats.title')}>
+        <div className="card stat-card" data-testid="home-stat">
+          <div className="k">{t('home.stats.activeProjects')}</div>
+          <div className="v">{activeProjectCount}</div>
+          <div className="d">{t('home.stats.projectsHint')}</div>
+        </div>
+        <div className="card stat-card" data-testid="home-stat">
+          <div className="k">{t('home.stats.datasets')}</div>
+          <div className="v">{datasetTotal}</div>
+          <div className="d">{t('home.stats.datasetsHint')}</div>
+        </div>
+        <div className="card stat-card" data-testid="home-stat">
+          <div className="k">{t('home.stats.activity')}</div>
+          <div className="v">{recentActivity.length}</div>
+          <div className="d">{t('home.stats.activityHint')}</div>
+        </div>
+        <div className="card stat-card" data-testid="home-stat">
+          <div className="k">{t('home.stats.service')}</div>
+          <div className="v">
+            {status?.service === 'ok'
+              ? t('home.stats.healthy')
+              : status
+                ? t('home.stats.degraded')
+                : t('home.stats.offline')}
+          </div>
+          <div className="d">{t('home.stats.serviceHint')}</div>
+        </div>
+      </section>
+
+      <SplitLayout variant="2-1" className="home-layout">
         <div className="home-main">
           <section className="card home-projects" aria-labelledby="home-projects-title">
             <div className="home-section-head">
@@ -397,7 +441,15 @@ export function P01Home() {
               <p className="home-hint">{t('home.sample.unavailable')}</p>
             </div>
           </section>
+        </div>
 
+        <aside className="home-side">
+          <SystemStatusCard
+            status={status}
+            loading={statusLoading}
+            error={statusError}
+            onRetry={refreshStatus}
+          />
           <section
             className="card home-recent-activity"
             aria-labelledby="home-recent-activity-title"
@@ -435,17 +487,13 @@ export function P01Home() {
             </div>
             {renderActivityList(previewActivity, 'home-activity-list')}
           </section>
-        </div>
-
-        <aside className="home-side">
-          <SystemStatusCard
-            status={status}
-            loading={statusLoading}
-            error={statusError}
-            onRetry={refreshStatus}
-          />
         </aside>
-      </div>
+      </SplitLayout>
+
+      <FooterNote
+        left={`ADVP · ${t('home.projects.title')} · ${activeProjectCount}/${projects.length}`}
+        right={t('home.stats.title')}
+      />
 
       {dialogOpen ? (
         <div

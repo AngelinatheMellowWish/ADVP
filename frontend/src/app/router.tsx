@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Route, Routes, useNavigate } from 'react-router-dom'
+import { Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 
 import { listProjects } from '../api/projects'
 import { getSettings } from '../api/settings'
@@ -18,8 +18,11 @@ import { AppShell } from './AppShell'
 
 function StartupRedirect() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const isInitialEntry = location.key === 'default'
 
   useEffect(() => {
+    if (!isInitialEntry) return
     let cancelled = false
     Promise.all([getSettings(), listProjects()])
       .then(([settings, projects]) => {
@@ -34,7 +37,7 @@ function StartupRedirect() {
     return () => {
       cancelled = true
     }
-  }, [navigate])
+  }, [isInitialEntry, navigate])
 
   return <P01Home />
 }

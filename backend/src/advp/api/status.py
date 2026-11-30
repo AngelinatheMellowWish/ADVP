@@ -22,7 +22,7 @@ router = APIRouter(prefix="/system", tags=["status"])
 
 def _memory_percent() -> float:
     try:
-        import psutil  # type: ignore[import-untyped]
+        import psutil
 
         return float(psutil.virtual_memory().percent)
     except Exception:

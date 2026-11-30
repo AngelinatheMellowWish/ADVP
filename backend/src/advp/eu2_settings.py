@@ -48,6 +48,7 @@ class Eu2Settings(BaseModel):
     log_retention_days: Literal[7, 14, 30] = 14
     log_level: Literal["INFO", "DEBUG", "WARN"] = "INFO"
     log_redaction: bool = True
+    monitor_auto_open: bool = True
     update_channel: Literal["stable", "beta"] = "stable"
 
     @field_validator("default_pipeline_options")
@@ -92,6 +93,7 @@ ENV_OVERRIDES: dict[str, str] = {
     "log_retention_days": "ADVP_LOG_RETENTION_DAYS",
     "log_level": "ADVP_LOG_LEVEL",
     "log_redaction": "ADVP_LOG_REDACTION",
+    "monitor_auto_open": "ADVP_MONITOR_AUTO_OPEN",
     "update_channel": "ADVP_UPDATE_CHANNEL",
 }
 

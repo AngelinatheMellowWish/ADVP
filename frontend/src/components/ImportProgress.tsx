@@ -13,7 +13,10 @@ type ImportProgressProps = {
 
 export function ImportProgress({ job, label, onCancel, onRetry }: ImportProgressProps) {
   const { t } = useTranslation()
-  const percent = Math.round(Math.min(1, Math.max(0, job.progress)) * 100)
+  const percent =
+    typeof job.progress_percent === 'number'
+      ? Math.round(Math.min(100, Math.max(0, job.progress_percent)))
+      : Math.round(Math.min(1, Math.max(0, job.progress)) * 100)
   const stageLabel = t(`importPage.progress.stage.${job.stage}`, {
     defaultValue: job.stage,
   })
