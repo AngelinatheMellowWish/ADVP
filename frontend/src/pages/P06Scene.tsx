@@ -14,10 +14,14 @@ import {
   type SceneTransferFunction,
 } from '../api/scenes'
 import { useProject } from '../app/projectContext'
-import { RenderPanel } from '../components/RenderPanel'
-import { SciViewPanel } from '../components/SciViewPanel'
-import { TransferFunctionEditor } from '../components/TransferFunctionEditor'
-import { VtkScene } from '../components/VtkScene'
+import { RenderExportColumn } from '../components/scene/RenderExportColumn'
+import { SceneCanvas } from '../components/scene/SceneCanvas'
+import { SceneConfigColumn } from '../components/scene/SceneConfigColumn'
+import { Card, CardBody, CardHeader } from '../components/ui/Card'
+import { FooterNote } from '../components/ui/FooterNote'
+import { PageHeader } from '../components/ui/PageHeader'
+import { Pill } from '../components/ui/Pill'
+import { SplitLayout } from '../components/ui/SplitLayout'
 import {
   defaultTransferFunction,
   normalizeTransferFunction,
@@ -82,6 +86,9 @@ export function P06Scene() {
   const [isovalue, setIsovalue] = useState(0.5)
   const [colormap, setColormap] = useState('viridis')
   const [backend, setBackend] = useState<Backend>('auto')
+  const [coordinateX, setCoordinateX] = useState('')
+  const [coordinateY, setCoordinateY] = useState('')
+  const [coordinateZ, setCoordinateZ] = useState('')
   const [transfer, setTransfer] = useState<SceneTransferFunction>(defaultTransferFunction())
   const [clippingEnabled, setClippingEnabled] = useState(false)
   const [planeOrigin, setPlaneOrigin] = useState<number[]>([0, 0, 0])
@@ -147,6 +154,9 @@ export function P06Scene() {
     setIndex(document.geometry.index ?? 0)
     setColormap(document.colormap.name)
     setBackend(document.backend)
+    setCoordinateX(document.data.coordinates.x ?? '')
+    setCoordinateY(document.data.coordinates.y ?? '')
+    setCoordinateZ(document.data.coordinates.z ?? '')
     setTransfer(normalizeTransferFunction(document.transferFunction))
     setClippingEnabled(document.clipping.enabled)
     const plane = document.clipping.planes[0]
@@ -198,6 +208,12 @@ export function P06Scene() {
   }, [sceneParam])
 
   const modes = dataset?.kind === 'array' ? ARRAY_MODES : TABLE_MODES
+  const numericColumns = useMemo(() => {
+    if (!dataset || dataset.kind !== 'table') return []
+    return dataset.schema_definition.columns.filter((column) =>
+      ['integer', 'number', 'duration'].includes(column.semantic_type),
+    )
+  }, [dataset])
   const bins = useMemo(() => histogram(geometry), [geometry])
 
   function payload(): Record<string, unknown> {
@@ -208,7 +224,12 @@ export function P06Scene() {
       data: {
         datasetId: dataset.id,
         fields: datasetFields(dataset),
-        coordinates: existing?.data.coordinates ?? {},
+        coordinates: {
+          x: coordinateX || null,
+          y: coordinateY || null,
+          z: coordinateZ || null,
+          units: existing?.data.coordinates.units ?? null,
+        },
       },
       geometry: {
         type: mode,
@@ -246,11 +267,16 @@ export function P06Scene() {
   }
 
   async function loadGeometry(record: SceneRecord) {
+    const coordinates = record.scene.data.coordinates
     setGeometry(
       await getGeometry(record.dataset_id, {
         mode: record.scene.geometry.type,
         axis: record.scene.geometry.axis ?? 0,
         index: record.scene.geometry.index ?? 0,
+        x: coordinates.x ?? undefined,
+        y: coordinates.y ?? undefined,
+        z: coordinates.z ?? undefined,
+        value: coordinates.z ?? undefined,
       }),
     )
   }
@@ -303,17 +329,22 @@ export function P06Scene() {
 
   return (
     <section className="page scene-page" data-testid="page-p06">
-      <header className="import-head">
-        <div>
-          <h1>{dataset?.name ?? t('scenePage.title')}</h1>
-          <p className="muted">
-            {t('scenePage.sceneVersion')} · {scene ? scene.scene_hash.slice(0, 12) : '—'}
-          </p>
-        </div>
-        <Link className="btn" to={`/projects/${projectId}/pipeline?dataset=${datasetId}`}>
-          {t('scenePage.backToPipeline')}
-        </Link>
-      </header>
+      <PageHeader
+        eyebrow={t('scenePage.eyebrow')}
+        title={dataset?.name ?? t('scenePage.title')}
+        description={`${t('scenePage.sceneVersion')} · ${
+          scene ? scene.scene_hash.slice(0, 12) : '—'
+        }`}
+        actions={
+          <>
+            <Pill tone="violet">{t('scenePage.toolbar')}</Pill>
+            {serverDisabled ? <Pill tone="amber">{t('scenePage.browserOnly')}</Pill> : null}
+            <Link className="btn" to={`/projects/${projectId}/pipeline?dataset=${datasetId}`}>
+              {t('scenePage.backToPipeline')}
+            </Link>
+          </>
+        }
+      />
 
       {error ? (
         <p className="error-text" role="alert">
@@ -385,8 +416,8 @@ export function P06Scene() {
         {serverDisabled ? <p className="muted">{t('scenePage.serverDisabled')}</p> : null}
       </section>
 
-      <div className="scene-layout">
-        <div className="scene-main">
+      <SplitLayout variant="3" className="scene-layout">
+        <SceneConfigColumn>
           <section className="card">
             <div className="panel-title">
               <div>
@@ -434,6 +465,56 @@ export function P06Scene() {
                   </label>
                 </>
               ) : null}
+              {dataset?.kind === 'table' && (mode === 'points' || mode === 'surface') ? (
+                <>
+                  <p className="muted">{t('scenePage.coordinatesHint')}</p>
+                  <label>
+                    {t('scenePage.coordinateX')}
+                    <select
+                      className="input"
+                      value={coordinateX}
+                      onChange={(event) => setCoordinateX(event.target.value)}
+                    >
+                      <option value="">{t('scenePage.coordinateAuto')}</option>
+                      {numericColumns.map((column) => (
+                        <option key={column.name} value={column.name}>
+                          {column.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {t('scenePage.coordinateY')}
+                    <select
+                      className="input"
+                      value={coordinateY}
+                      onChange={(event) => setCoordinateY(event.target.value)}
+                    >
+                      <option value="">{t('scenePage.coordinateAuto')}</option>
+                      {numericColumns.map((column) => (
+                        <option key={column.name} value={column.name}>
+                          {column.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {t('scenePage.coordinateZ')}
+                    <select
+                      className="input"
+                      value={coordinateZ}
+                      onChange={(event) => setCoordinateZ(event.target.value)}
+                    >
+                      <option value="">{t('scenePage.coordinateAuto')}</option>
+                      {numericColumns.map((column) => (
+                        <option key={column.name} value={column.name}>
+                          {column.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              ) : null}
               <label>
                 {t('scenePage.colormap')}
                 <select
@@ -465,66 +546,52 @@ export function P06Scene() {
             </div>
           </section>
 
-          <TransferFunctionEditor value={transfer} onChange={setTransfer} histogram={bins} />
-
-          <section className="card" aria-label={t('scenePage.canvas')}>
-            <div className="panel-title">
-              <h2>{t('scenePage.canvas')}</h2>
+          <Card>
+            <CardHeader
+              title={t('scenePage.performance')}
+              subtitle={
+                probe
+                  ? `VTK ${probe.vtk ?? '—'} / Mayavi ${probe.mayavi ?? '—'}`
+                  : t('scenePage.browserOnly')
+              }
+            />
+            <CardBody>
+              <p className="muted">
+                {t('scenePage.mode')}: {t(`scenePage.modes.${mode}`)}
+              </p>
+              <p className="muted">
+                {t('scenePage.backend')}: {t(`scenePage.backends.${backend}`)}
+              </p>
               {geometry?.sampled ? (
-                <span className="route-notice">
-                  {t('scenePage.lod', { lod: geometry.lod ?? 1 })}
-                </span>
+                <p className="muted">{t('scenePage.lodNotice')}</p>
               ) : null}
-            </div>
-            {screenshot ? (
-              <div className="inline-form">
-                <a className="btn" href={screenshot} download="advp-scene.png">
-                  {t('scenePage.downloadScreenshot')}
-                </a>
-                <button className="btn" type="button" onClick={() => setScreenshot(null)}>
-                  {t('common.close')}
-                </button>
-              </div>
-            ) : null}
-            {geometry ? (
-              <VtkScene
-                geometry={geometry}
-                colormap={colormap}
-                isovalue={isovalue}
-                clipping={clippingEnabled}
-                transferFunction={transfer}
-                onScreenshot={setScreenshot}
-                screenshotToken={screenshotToken}
-                resetToken={resetToken}
-              />
-            ) : (
-              <p className="muted">{t('scenePage.canvasEmpty')}</p>
-            )}
-            {saved ? <p className="notice">{t('scenePage.saved')}</p> : null}
-            {scene ? (
-              <div className="inline-form scene-exports">
-                <a className="btn" href={`/api/scenes/${scene.id}/export/python`}>
-                  {t('scenePage.exportPython')}
-                </a>
-                <a className="btn" href={`/api/scenes/${scene.id}/export/json`}>
-                  {t('scenePage.exportJson')}
-                </a>
-              </div>
-            ) : null}
-            {scene ? (
-              <RenderPanel
-                sceneId={scene.id}
-                mode={mode}
-                isovalue={isovalue}
-                animation={{ frames, fps, startFrame }}
-                animationToken={animationToken}
-              />
-            ) : null}
-            {scene ? <SciViewPanel sceneId={scene.id} /> : null}
-          </section>
-        </div>
+            </CardBody>
+          </Card>
+        </SceneConfigColumn>
 
-        <aside className="scene-side">
+        <SceneCanvas
+          geometry={geometry}
+          colormap={colormap}
+          isovalue={isovalue}
+          clipping={clippingEnabled}
+          transferFunction={transfer}
+          screenshot={screenshot}
+          screenshotToken={screenshotToken}
+          resetToken={resetToken}
+          saved={saved}
+          onScreenshot={setScreenshot}
+        />
+
+        <RenderExportColumn
+          scene={scene}
+          mode={mode}
+          isovalue={isovalue}
+          transferFunction={transfer}
+          onTransferFunctionChange={setTransfer}
+          histogram={bins}
+          animation={{ frames, fps, startFrame }}
+          animationToken={animationToken}
+        >
           <section className="card">
             <h2>{t('scenePage.clipping')}</h2>
             <label className="checkbox-row">
@@ -682,8 +749,15 @@ export function P06Scene() {
               {t('scenePage.addAnnotation')}
             </button>
           </section>
-        </aside>
-      </div>
+        </RenderExportColumn>
+      </SplitLayout>
+
+      <FooterNote
+        left={`${t('scenePage.sceneVersion')} · ${
+          scene ? scene.scene_hash.slice(0, 12) : '—'
+        }`}
+        right={probe ? `VTK ${probe.vtk ?? '—'} / Mayavi ${probe.mayavi ?? '—'}` : 'WebGL'}
+      />
     </section>
   )
 }

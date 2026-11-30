@@ -1,7 +1,17 @@
-"""In-memory live WebSocket/Kafka sessions for realtime chart windows."""
+"""In-memory live WebSocket/Kafka sessions for realtime chart windows.
+
+Sources run in-process by default and in an isolated worker process when
+``ADVP_TASK_ISOLATION=process``. Either way the API owns the bounded ring buffer
+and reads it through the same snapshot contract.
+"""
 
 from __future__ import annotations
 
+import json
+import logging
+import os
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -13,10 +23,18 @@ from typing import Any
 from confluent_kafka import Consumer, KafkaError
 from websockets.sync.client import connect as ws_connect
 
+from advp.config import get_settings
+from advp.ingest.message_formats import build_decoder
 from advp.ingest.remote import auth_headers
-from advp.ingest.streams import _decode, normalize_payload
+from advp.tasks.protocol import decode_event, encode_event
+
+logger = logging.getLogger("advp.live")
 
 CONSUMER_FACTORY: Callable[..., Consumer] = Consumer
+_CREATE_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+RecordsCallback = Callable[[list[dict[str, Any]]], None]
+StatusCallback = Callable[[str, str | None], None]
 
 
 class LiveError(Exception):
@@ -45,6 +63,9 @@ class LiveSession:
     last_emit: float = 0.0
     stop_event: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
+    process: subprocess.Popen[str] | None = None
+    mode: str = "inline"
+    reader: threading.Thread | None = None
 
     def snapshot(self, since: int | None = None) -> dict[str, Any]:
         records = list(self.records)
@@ -76,9 +97,29 @@ class LiveSession:
             "updated_at": self.updated_at,
         }
 
+    def apply_status(self, status: str, error: str | None) -> None:
+        self.status = status
+        self.error = error
+        self.updated_at = time.time()
+
+    def append_records(self, records: list[dict[str, Any]]) -> None:
+        """Append decoded records respecting pause and sampling."""
+        if not records or self.paused or self.stop_event.is_set():
+            return
+        now = time.monotonic()
+        if self.sample_interval_ms > 0 and now - self.last_emit < self.sample_interval_ms / 1000:
+            return
+        self.last_emit = now
+        for record in records:
+            self.records.append(record)
+        self.sequence += len(records)
+        if self.status != "live":
+            self.status = "live"
+        self.updated_at = time.time()
+
 
 class LiveSessionManager:
-    """Own live source threads and bounded ring buffers."""
+    """Own live source threads or worker processes and bounded ring buffers."""
 
     def __init__(self, *, ttl_seconds: float = 1800.0) -> None:
         self._sessions: dict[str, LiveSession] = {}
@@ -94,25 +135,29 @@ class LiveSessionManager:
         sample_interval_ms: int = 0,
     ) -> LiveSession:
         self.cleanup()
-        session_id = uuid.uuid4().hex
+        limit = min(max(max_messages, 10), 5000)
         session = LiveSession(
-            id=session_id,
+            id=uuid.uuid4().hex,
             kind=kind,
             config=dict(config),
-            max_messages=min(max(max_messages, 10), 5000),
+            max_messages=limit,
             sample_interval_ms=min(max(sample_interval_ms, 0), 60_000),
-            records=deque(maxlen=min(max(max_messages, 10), 5000)),
+            records=deque(maxlen=limit),
         )
         with self._lock:
-            self._sessions[session_id] = session
-        thread = threading.Thread(
-            target=self._run,
-            args=(session,),
-            name=f"advp-live-{session_id[:8]}",
-            daemon=True,
-        )
-        session.thread = thread
-        thread.start()
+            self._sessions[session.id] = session
+        if get_settings().task_isolation == "process":
+            session.mode = "process"
+            self._start_worker(session)
+        else:
+            thread = threading.Thread(
+                target=self._run,
+                args=(session,),
+                name=f"advp-live-{session.id[:8]}",
+                daemon=True,
+            )
+            session.thread = thread
+            thread.start()
         return session
 
     def get(self, session_id: str) -> LiveSession:
@@ -138,6 +183,7 @@ class LiveSessionManager:
         session = self.get(session_id)
         session.paused = True
         session.updated_at = time.time()
+        self._control(session, "pause")
         return session.snapshot()
 
     def resume(self, session_id: str) -> dict[str, Any]:
@@ -146,6 +192,7 @@ class LiveSessionManager:
         session.updated_at = time.time()
         if session.status == "paused":
             session.status = "live"
+        self._control(session, "resume")
         return session.snapshot()
 
     def stop(self, session_id: str) -> dict[str, Any]:
@@ -164,109 +211,249 @@ class LiveSessionManager:
         for session in expired:
             self._stop_session(session)
 
+    def shutdown(self) -> None:
+        """Stop every session on service shutdown."""
+        with self._lock:
+            sessions = list(self._sessions.values())
+            self._sessions.clear()
+        for session in sessions:
+            self._stop_session(session)
+
     def _stop_session(self, session: LiveSession) -> None:
         session.stop_event.set()
         session.paused = False
         if session.status not in {"stopped", "error"}:
             session.status = "stopped"
         session.updated_at = time.time()
+        process = session.process
+        if process is None:
+            return
+        self._control(session, "stop")
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                process.terminate()
+                process.wait(timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    process.kill()
+                    process.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        session.process = None
+
+    def _start_worker(self, session: LiveSession) -> None:
+        env = os.environ.copy()
+        env["ADVP_TASK_WORKER"] = "1"
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        try:
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "advp.tasks.live_worker",
+                    "--kind",
+                    session.kind,
+                    "--id",
+                    session.id,
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                creationflags=_CREATE_FLAGS,
+            )
+        except OSError as exc:
+            session.apply_status("error", f"live source error (details redacted): {exc}")
+            return
+        session.process = process
+        try:
+            if process.stdin is not None:
+                process.stdin.write(
+                    json.dumps(
+                        {
+                            "payload": {
+                                "config": session.config,
+                                "max_messages": session.max_messages,
+                                "sample_interval_ms": session.sample_interval_ms,
+                            }
+                        },
+                        ensure_ascii=False,
+                        default=str,
+                    )
+                )
+                process.stdin.write("\n")
+                process.stdin.flush()
+        except (OSError, ValueError):
+            pass
+        reader = threading.Thread(
+            target=self._read_worker,
+            args=(session, process),
+            name=f"advp-live-reader-{session.id[:8]}",
+            daemon=True,
+        )
+        session.reader = reader
+        reader.start()
+
+    def _read_worker(self, session: LiveSession, process: subprocess.Popen[str]) -> None:
+        stream = process.stdout
+        if stream is None:
+            return
+        try:
+            for line in stream:
+                event = decode_event(line)
+                if event is None:
+                    continue
+                if event.get("event") == "records":
+                    records = event.get("records")
+                    if isinstance(records, list):
+                        session.append_records([item for item in records if isinstance(item, dict)])
+                elif event.get("event") == "status":
+                    status = str(event.get("status") or session.status)
+                    error = event.get("error")
+                    session.apply_status(status, str(error) if error else None)
+        except (OSError, ValueError):
+            pass
+        finally:
+            if not session.stop_event.is_set() and session.status not in {"error", "stopped"}:
+                session.apply_status(
+                    "error",
+                    "live worker exited unexpectedly; restart the session",
+                )
+            session.updated_at = time.time()
+
+    @staticmethod
+    def _control(session: LiveSession, command: str) -> None:
+        process = session.process
+        if process is None or process.stdin is None:
+            return
+        try:
+            process.stdin.write(command + "\n")
+            process.stdin.flush()
+        except (OSError, ValueError):
+            return
 
     def _run(self, session: LiveSession) -> None:
-        if session.kind == "websocket":
-            self._run_websocket(session)
-        else:
-            self._run_kafka(session)
+        """Inline source loop used by development and tests."""
+        run_source(
+            session.kind,
+            session.config,
+            on_records=session.append_records,
+            on_status=session.apply_status,
+            stop_event=session.stop_event,
+        )
 
-    def _run_websocket(self, session: LiveSession) -> None:
-        url = str(session.config.get("url", ""))
-        headers = dict(session.config.get("headers") or {})
-        headers.update(auth_headers(session.config.get("auth")))
-        backoff = 0.5
-        while not session.stop_event.is_set():
-            try:
-                with ws_connect(
-                    url,
-                    additional_headers=headers or None,
-                    open_timeout=float(session.config.get("open_timeout", 10)),
-                ) as socket:
-                    session.status = "live"
-                    session.error = None
-                    session.updated_at = time.time()
-                    backoff = 0.5
-                    while not session.stop_event.is_set():
-                        try:
-                            raw = socket.recv(timeout=1.0)
-                        except TimeoutError:
-                            continue
-                        self._append(session, normalize_payload(_decode(raw)))
-            except Exception as exc:  # noqa: BLE001 - live source errors are surfaced
-                if session.stop_event.is_set():
-                    break
-                session.status = "reconnecting"
-                session.error = _safe_error(exc, session.config)
-                session.updated_at = time.time()
-                session.stop_event.wait(backoff)
-                backoff = min(5.0, backoff * 2)
-        session.updated_at = time.time()
 
-    def _run_kafka(self, session: LiveSession) -> None:
-        config = dict(session.config.get("consumer_config") or {})
-        topic = str(session.config.get("topic", ""))
-        backoff = 0.5
-        while not session.stop_event.is_set():
-            consumer: Consumer | None = None
-            try:
-                consumer = CONSUMER_FACTORY(config)
-                consumer.subscribe([topic])
-                session.status = "live"
-                session.error = None
-                session.updated_at = time.time()
+def run_source(
+    kind: str,
+    config: dict[str, Any],
+    *,
+    on_records: RecordsCallback,
+    on_status: StatusCallback,
+    stop_event: threading.Event,
+) -> None:
+    """Consume one source until the stop event fires."""
+    if kind == "websocket":
+        _run_websocket(config, on_records, on_status, stop_event)
+    else:
+        _run_kafka(config, on_records, on_status, stop_event)
+
+
+def _run_websocket(
+    config: dict[str, Any],
+    on_records: RecordsCallback,
+    on_status: StatusCallback,
+    stop_event: threading.Event,
+) -> None:
+    url = str(config.get("url", ""))
+    headers = dict(config.get("headers") or {})
+    headers.update(auth_headers(config.get("auth")))
+    try:
+        decoder = build_decoder(config.get("decode"))
+    except Exception as exc:  # noqa: BLE001 - surface decode setup failures
+        on_status("error", _safe_error(exc, config))
+        return
+    backoff = 0.5
+    while not stop_event.is_set():
+        try:
+            with ws_connect(
+                url,
+                additional_headers=headers or None,
+                open_timeout=float(config.get("open_timeout", 10)),
+            ) as socket:
+                on_status("live", None)
                 backoff = 0.5
-                while not session.stop_event.is_set():
-                    message = consumer.poll(1.0)
-                    if message is None:
+                while not stop_event.is_set():
+                    try:
+                        raw = socket.recv(timeout=1.0)
+                    except TimeoutError:
                         continue
-                    error = message.error()
-                    if error is not None:
-                        if error.code() == KafkaError._PARTITION_EOF:
-                            continue
-                        raise RuntimeError(f"Kafka consume error: {error}")
-                    payload = _decode(message.value())
-                    records = normalize_payload(payload)
-                    for record in records:
-                        record.setdefault("_kafka_topic", message.topic())
-                        record.setdefault("_kafka_partition", message.partition())
-                        record.setdefault("_kafka_offset", message.offset())
-                    self._append(session, records)
-                    consumer.commit(message=message, asynchronous=True)
-            except Exception as exc:  # noqa: BLE001 - live source errors are surfaced
-                if session.stop_event.is_set():
-                    break
-                session.status = "reconnecting"
-                session.error = _safe_error(exc, session.config)
-                session.updated_at = time.time()
-                session.stop_event.wait(backoff)
-                backoff = min(5.0, backoff * 2)
-            finally:
-                if consumer is not None:
-                    consumer.close()
-        session.updated_at = time.time()
+                    on_records(decoder(raw))
+        except Exception as exc:  # noqa: BLE001 - live source errors are surfaced
+            if stop_event.is_set():
+                break
+            on_status("reconnecting", _safe_error(exc, config))
+            stop_event.wait(backoff)
+            backoff = min(5.0, backoff * 2)
+    on_status("stopped", None)
 
-    def _append(self, session: LiveSession, records: list[dict[str, Any]]) -> None:
-        if not records or session.paused or session.stop_event.is_set():
-            return
-        now = time.monotonic()
-        if (
-            session.sample_interval_ms > 0
-            and now - session.last_emit < session.sample_interval_ms / 1000
-        ):
-            return
-        session.last_emit = now
-        for record in records:
-            session.records.append(record)
-        session.sequence += len(records)
-        session.status = "live"
-        session.updated_at = time.time()
+
+def _run_kafka(
+    config: dict[str, Any],
+    on_records: RecordsCallback,
+    on_status: StatusCallback,
+    stop_event: threading.Event,
+) -> None:
+    consumer_config = dict(config.get("consumer_config") or {})
+    topic = str(config.get("topic", ""))
+    try:
+        decoder = build_decoder(config.get("decode"))
+    except Exception as exc:  # noqa: BLE001 - surface decode setup failures
+        on_status("error", _safe_error(exc, config))
+        return
+    backoff = 0.5
+    while not stop_event.is_set():
+        consumer: Consumer | None = None
+        try:
+            consumer = CONSUMER_FACTORY(consumer_config)
+            consumer.subscribe([topic])
+            on_status("live", None)
+            backoff = 0.5
+            while not stop_event.is_set():
+                message = consumer.poll(1.0)
+                if message is None:
+                    continue
+                error = message.error()
+                if error is not None:
+                    if error.code() == KafkaError._PARTITION_EOF:
+                        continue
+                    raise RuntimeError(f"Kafka consume error: {error}")
+                records = decoder(message.value())
+                for record in records:
+                    record.setdefault("_kafka_topic", message.topic())
+                    record.setdefault("_kafka_partition", message.partition())
+                    record.setdefault("_kafka_offset", message.offset())
+                on_records(records)
+                consumer.commit(message=message, asynchronous=True)
+        except Exception as exc:  # noqa: BLE001 - live source errors are surfaced
+            if stop_event.is_set():
+                break
+            on_status("reconnecting", _safe_error(exc, config))
+            stop_event.wait(backoff)
+            backoff = min(5.0, backoff * 2)
+        finally:
+            if consumer is not None:
+                consumer.close()
+    on_status("stopped", None)
+
+
+def encode_worker_event(event: dict[str, Any]) -> str:
+    """Encode one live worker event for the parent reader."""
+    return encode_event(event)
 
 
 def _safe_error(exc: Exception, config: dict[str, Any]) -> str:

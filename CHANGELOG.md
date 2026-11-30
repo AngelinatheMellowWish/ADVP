@@ -12,6 +12,204 @@ record. `VERSION`, this file, and the release tag must always agree. See
 
 ## [Unreleased]
 
+### Added
+
+- P2-21: report data-source appendix with per-dataset role, source kind, location,
+  SHA-256, and size in Markdown/HTML and the report manifest.
+- P2-22: year-by-field missingness heatmap in P03 with an explicit
+  `no_time_column`/`no_missing_values` reason and a 30-field cap.
+- P2-23: reusable analysis recipes captured from pipeline runs (SQL/cleaning/chart/
+  report inputs) with list, run, delete, and rerun-from-step support.
+- P2-24: editable model price presets and an `unpriced_models` cost warning.
+- API: `progress_percent` (0–100) on import and render jobs.
+
+### Changed
+
+- Monitor and import progress UIs prefer `progress_percent` while keeping legacy
+  `progress` units compatible.
+
+## [2.2.0] - 2026-11-18
+
+### Added
+
+- Prototype parity for P01–P10: tokens, component library, three-column layouts, and
+  four-width visual gates at 1440/1280/1024/768.
+- Task coordinator with per-kind resource limits; imports, pipeline runs, exports,
+  3D renders, and live sessions run in worker subprocesses with cancel, timeout,
+  crash recovery, and restart re-queueing.
+- Independent CMD monitor console opened by the launcher; shows backend/worker
+  PID/CPU/memory, queues, progress, and redacted session logs with JSONL export;
+  P10 adds an auto-open setting.
+- P02 live CSV/Protobuf and Schema Registry input, P03 Parquet sample export,
+  P07 multi-chart report capture, and a bundled conda-pack VTK/Mayavi/trame
+  `render-env` in both installer and portable package.
+
+### Changed
+
+- `packaging/advp2.iss` displays ADVP 2.2 and keeps the 2.0/2.1 AppId and install
+  directory for in-place upgrades; README and acceptance docs updated.
+- Renderer manifest reports `source=bundled`; task `elapsed_ms` uses a monotonic
+  clock.
+
+### Known limits
+
+- Installer remains unsigned; SmartScreen warnings are expected.
+- Automated visual gate passes; the manual project spot check is skipped by user
+  decision.
+- Memory hard limits rely on Windows Job Objects; other platforms sample only.
+- External PostgreSQL/MySQL/S3/Kafka and 5GB/1GB full-scale runs remain skipped
+  unless endpoints or fixtures are provided.
+
+## [2.1.765] - 2026-11-18
+
+### Changed
+
+- feat(eu22): isolate tasks, add CMD monitor, and pass visual gate
+
+## [2.1.710] - 2026-11-18
+
+### Changed
+
+- feat(eu22): isolate tasks and add CMD monitor
+
+## [2.1.656] - 2026-11-17
+
+### Changed
+
+- docs: sync 3D runtime records and conda setup
+
+## [2.1.636] - 2026-11-17
+
+### Changed
+
+- fix(eu22): validate conda-pack 3D runtime
+
+## [2.1.613] - 2026-11-17
+
+### Changed
+
+- fix(eu22): build 3D runtime without conda
+
+## [2.1.588] - 2026-11-17
+
+### Changed
+
+- build(eu22): bundle conda-pack 3D runtime
+
+## [2.1.549] - 2026-11-17
+
+### Changed
+
+- feat(eu22): capture all report charts
+
+## [2.1.524] - 2026-11-16
+
+### Changed
+
+- feat(eu22): add P03 Parquet sample export
+
+## [2.1.498] - 2026-11-16
+
+### Changed
+
+- feat(eu22): add live CSV Protobuf and schema registry
+
+## [2.1.461] - 2026-11-16
+
+### Changed
+
+- feat(eu22): restore P07 prototype report page
+
+## [2.1.433] - 2026-11-16
+
+### Changed
+
+- feat(eu22): restore P05 prototype chart workbench
+
+## [2.1.405] - 2026-11-16
+
+### Changed
+
+- feat(eu22): restore P04 prototype pipeline page
+
+## [2.1.378] - 2026-11-16
+
+### Changed
+
+- feat(eu22): restore P02 prototype import page
+
+## [2.1.353] - 2026-11-16
+
+### Changed
+
+- feat(eu22): restore P01 prototype home
+
+## [2.1.325] - 2026-11-16
+
+### Changed
+
+- feat(eu22): restore P10 settings grid and safe repo info
+
+## [2.1.290] - 2026-11-16
+
+### Changed
+
+- feat(eu22): restore P09 trace audit split and raw logs
+
+## [2.1.254] - 2026-11-16
+
+### Changed
+
+- feat(eu22): restore P06 three-column layout
+
+## [2.1.222] - 2026-11-16
+
+### Changed
+
+- feat(eu22): restore P03 three-column layout
+
+## [2.1.189] - 2026-11-14
+
+### Changed
+
+- feat(eu22): add provider capabilities and recent calls
+
+## [2.1.156] - 2026-11-14
+
+### Changed
+
+- fix(eu22): rebuild P08 provider layout
+
+## [2.1.125] - 2026-11-14
+
+### Changed
+
+- refactor(eu22): own page layouts explicitly
+
+## [2.1.98] - 2026-11-14
+
+### Changed
+
+- test(eu22): add visual fixture and layout baseline
+
+## [2.1.75] - 2026-11-14
+
+### Changed
+
+- feat(eu22): add prototype ui component library
+
+## [2.1.45] - 2026-11-14
+
+### Changed
+
+- feat(eu22): align prototype tokens and typography
+
+## [2.1.21] - 2026-11-14
+
+### Changed
+
+- docs(eu22): add 2.2 requirements and implementation plan
+
 ## [2.1.0] - 2026-11-14
 
 ### Added

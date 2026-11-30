@@ -24,6 +24,7 @@ export type DatasetSummary = {
   column_count: number
   sampled: boolean
   quality_score: number
+  derived: boolean
   created_at: string
   updated_at: string
 }
@@ -128,6 +129,21 @@ export type Profile = {
   import_issues?: ProfileIssue[]
   kind?: string
   array?: ArrayProfile | null
+  missingness?: {
+    time_column: string | null
+    periods: string[]
+    fields: string[]
+    cells: {
+      period: string
+      field: string
+      missing: number
+      total: number
+      rate: number
+    }[]
+    truncated?: boolean
+    overall?: { missing_cells: number; total_cells: number; rate: number }
+    reason?: string
+  }
 }
 
 export type DatasetDetail = DatasetSummary & {
@@ -508,6 +524,17 @@ export async function exportSampleCsv(
   return requestBlob(`/api/datasets/${datasetId}/export/sample?${query}`)
 }
 
+export async function exportSampleParquet(
+  datasetId: string,
+  rows: number | 'full',
+): Promise<Blob> {
+  const query =
+    rows === 'full'
+      ? 'rows=1000000&full=true&format=parquet'
+      : `rows=${encodeURIComponent(rows)}&format=parquet`
+  return requestBlob(`/api/datasets/${datasetId}/export/sample?${query}`)
+}
+
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let detail: ErrorDetail | null = null
@@ -607,6 +634,10 @@ export async function importDataset(
     method: 'POST',
     body: JSON.stringify({ path, name: name || null, options: options ?? {} }),
   })
+}
+
+export async function listDatasets(projectId: string): Promise<DatasetSummary[]> {
+  return request<DatasetSummary[]>(`/api/projects/${projectId}/datasets`)
 }
 
 export async function getDataset(datasetId: string): Promise<DatasetDetail> {
@@ -981,14 +1012,29 @@ export async function importWeb(
   })
 }
 
+export type StreamDecode = {
+  message_format: 'auto' | 'json' | 'jsonl' | 'csv' | 'protobuf'
+  csv_delimiter?: string
+  protobuf_descriptor_b64?: string | null
+  protobuf_message_type?: string | null
+  schema_registry_url?: string | null
+  schema_registry_subject?: string | null
+}
+
 export async function previewWebSocket(
   url: string,
   maxMessages = 50,
   timeout = 10,
+  decode?: StreamDecode,
 ): Promise<StreamPreviewResponse> {
   return request<StreamPreviewResponse>('/api/streams/websocket/preview', {
     method: 'POST',
-    body: JSON.stringify({ url, max_messages: maxMessages, timeout }),
+    body: JSON.stringify({
+      url,
+      max_messages: maxMessages,
+      timeout,
+      ...(decode ? { decode } : {}),
+    }),
   })
 }
 
@@ -1018,6 +1064,7 @@ export async function previewKafka(
   topic: string,
   maxMessages = 50,
   timeout = 10,
+  decode?: StreamDecode,
 ): Promise<StreamPreviewResponse> {
   return request<StreamPreviewResponse>('/api/streams/kafka/preview', {
     method: 'POST',
@@ -1026,6 +1073,7 @@ export async function previewKafka(
       topic,
       max_messages: maxMessages,
       timeout,
+      ...(decode ? { decode } : {}),
     }),
   })
 }

@@ -262,6 +262,12 @@ def dataset_quality_score(dataset: Dataset) -> int:
 
 
 def dataset_summary(dataset: Dataset) -> dict[str, Any]:
+    options = dataset.options or {}
+    derived = bool(
+        options.get("derived_from")
+        or options.get("source_kind")
+        or "/derived/" in dataset.source_path.replace("\\", "/")
+    )
     return {
         "id": dataset.id,
         "project_id": dataset.project_id,
@@ -277,6 +283,7 @@ def dataset_summary(dataset: Dataset) -> dict[str, Any]:
         "column_count": dataset.column_count,
         "sampled": dataset.sampled,
         "quality_score": dataset_quality_score(dataset),
+        "derived": derived,
         "created_at": dataset.created_at,
         "updated_at": dataset.updated_at,
     }
@@ -991,6 +998,7 @@ def preview_websocket(
     auth: dict[str, Any] | None,
     max_messages: int,
     timeout: float,
+    decode: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     records = collect_websocket(
         url,
@@ -998,6 +1006,7 @@ def preview_websocket(
         timeout=timeout,
         headers=headers,
         auth=auth,
+        decode=decode,
     )
     return {"records": records, "count": len(records), "source": "websocket"}
 
@@ -1013,6 +1022,7 @@ def import_websocket_dataset(
     max_messages: int,
     timeout: float,
     options: ImportOptions | None,
+    decode: dict[str, Any] | None = None,
 ) -> Dataset:
     settings = get_settings()
     output_dir = settings.workspace_dir / "derived" / project.id
@@ -1023,6 +1033,7 @@ def import_websocket_dataset(
         timeout=timeout,
         headers=headers,
         auth=auth,
+        decode=decode,
     )
     materialize_stream(records, output)
     try:
@@ -1104,6 +1115,7 @@ def preview_kafka(
     sasl_username: str | None,
     sasl_password: str | None,
     ssl_ca_location: str | None,
+    decode: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     records = collect_kafka(
         bootstrap,
@@ -1117,6 +1129,7 @@ def preview_kafka(
         sasl_username=sasl_username,
         sasl_password=sasl_password,
         ssl_ca_location=ssl_ca_location,
+        decode=decode,
     )
     return {"records": records, "count": len(records), "source": "kafka"}
 
@@ -1138,6 +1151,7 @@ def import_kafka_dataset(
     sasl_password: str | None,
     ssl_ca_location: str | None,
     options: ImportOptions | None,
+    decode: dict[str, Any] | None = None,
 ) -> Dataset:
     settings = get_settings()
     output_dir = settings.workspace_dir / "derived" / project.id
@@ -1154,6 +1168,7 @@ def import_kafka_dataset(
         sasl_username=sasl_username,
         sasl_password=sasl_password,
         ssl_ca_location=ssl_ca_location,
+        decode=decode,
     )
     materialize_stream(records, output)
     try:

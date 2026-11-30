@@ -67,8 +67,13 @@ def start_import_job(job_id: str) -> str:
     """Claim a pending job and run it, or queue it when slots are full.
 
     Returns ``started``, ``queued``, or ``failed``. Queued jobs stay pending and
-    are started when an active import finishes.
+    are started when an active import finishes. In ``process`` isolation mode
+    the coordinator owns scheduling and the worker subprocess runs the import.
     """
+    if get_settings().task_isolation == "process":
+        from advp.tasks import TASK_COORDINATOR
+
+        return TASK_COORDINATOR.submit("import", job_id)
     with _active_lock:
         if job_id in _active_jobs or len(_active_jobs) >= _capacity():
             return "queued"
@@ -353,6 +358,61 @@ def retry_import_job(session: Session, job_id: str) -> ImportJob:
     return row
 
 
+def claim_import_job(job_id: str) -> bool:
+    """Claim a pending job for a worker; already-running jobs are accepted."""
+    session = get_session()
+    try:
+        row = session.get(ImportJob, job_id)
+        if row is None:
+            return False
+        if row.status == "running" and row.cancel_requested:
+            return False
+        if row.status == "running":
+            return True
+        return _claim_pending(session, job_id)
+    finally:
+        session.close()
+
+
+def fail_import_job(job_id: str, error: str) -> None:
+    """Mark a pending/running job failed without touching terminal jobs."""
+    session = get_session()
+    try:
+        row = session.get(ImportJob, job_id)
+        if row is None or row.status not in {"pending", "running"}:
+            return
+        row.status = "failed"
+        row.stage = "failed"
+        row.message = "import failed"
+        row.error = error[:2000]
+        row.updated_at = datetime.now(UTC)
+        session.commit()
+        logger.error("import_failed", extra={"job_id": job_id, "error": row.error})
+    finally:
+        session.close()
+
+
+def mark_cancelled(job_id: str) -> None:
+    """Seal an interrupted running job as cancelled."""
+    session = get_session()
+    try:
+        row = session.get(ImportJob, job_id)
+        if row is None or row.status not in {"pending", "running"}:
+            return
+        _mark_cancelled(session, row)
+    finally:
+        session.close()
+
+
+def pending_import_job_ids(session: Session) -> list[str]:
+    """Return pending job ids ordered by creation time."""
+    return list(
+        session.scalars(
+            select(ImportJob.id).where(ImportJob.status == "pending").order_by(ImportJob.created_at)
+        )
+    )
+
+
 def recover_import_jobs(session: Session) -> list[ImportJob]:
     """Mark interrupted running jobs as failed; leave pending jobs retryable."""
     rows = list(session.scalars(select(ImportJob).where(ImportJob.status == "running")))
@@ -402,6 +462,7 @@ def job_dict(row: ImportJob) -> dict[str, Any]:
         "status": row.status,
         "stage": row.stage,
         "progress": row.progress,
+        "progress_percent": round(float(row.progress or 0.0) * 100.0, 1),
         "message": row.message,
         "payload": row.payload,
         "result_dataset_id": row.result_dataset_id,

@@ -1,11 +1,12 @@
 import { useEffect, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import {
   cancelImportJob,
   createImportJob,
   getImportJob,
+  listImportJobs,
   pickFile,
   retryImportJob,
   uploadFile,
@@ -19,6 +20,8 @@ import {
   importTextStats,
   inspectDataset,
   inspectDocument,
+  listDatasets,
+  type DatasetSummary,
   type DocumentTablesResponse,
   type ImportOptionsInput,
   type InspectResponse,
@@ -32,6 +35,9 @@ import { AdvancedFileOptions } from '../components/import/AdvancedFileOptions'
 import { LiveSourceForm } from '../components/import/LiveSourceForm'
 import { RemoteSourceForm } from '../components/import/RemoteSourceForm'
 import { WebSourceForm } from '../components/import/WebSourceForm'
+import { FooterNote } from '../components/ui/FooterNote'
+import { PageHeader } from '../components/ui/PageHeader'
+import { SplitLayout } from '../components/ui/SplitLayout'
 import {
   DEFAULT_ADVANCED_FILE_OPTIONS,
   isAdvancedFileOptionsValid,
@@ -46,6 +52,40 @@ type SourceTab = (typeof SOURCE_TABS)[number]
 type SourceState = 'loading' | 'empty' | 'error' | 'ready'
 
 const TERMINAL: ImportJobStatus[] = ['succeeded', 'failed', 'cancelled']
+
+type ImportMode = 'independent' | 'union' | 'join'
+
+type ImportDraft = {
+  tab: SourceTab
+  paths: string[]
+  mode: ImportMode
+  datasetName: string
+  advancedOptions: AdvancedFileOptionsValue
+  advancedDirty: boolean
+}
+
+function draftKey(projectId: string): string {
+  return `advp.import-draft.${projectId}`
+}
+
+function readDraft(projectId: string): Partial<ImportDraft> {
+  try {
+    const raw = window.sessionStorage.getItem(draftKey(projectId))
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Partial<ImportDraft>
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeDraft(projectId: string, draft: ImportDraft): void {
+  try {
+    window.sessionStorage.setItem(draftKey(projectId), JSON.stringify(draft))
+  } catch (caught) {
+    void caught
+  }
+}
 
 function copyFacts(facts: TextFact[]): TextFact[] {
   return facts.map((fact) => ({ ...fact }))
@@ -119,11 +159,17 @@ export function P02Import() {
   const { t } = useTranslation()
   const { projectId } = useParams<{ projectId: string }>()
   const navigate = useNavigate()
-  const [tab, setTab] = useState<SourceTab>('file')
-  const [paths, setPaths] = useState<string[]>([])
+  const [draft] = useState<Partial<ImportDraft>>(() =>
+    projectId ? readDraft(projectId) : {},
+  )
+  const [tab, setTab] = useState<SourceTab>(() => draft.tab ?? 'file')
+  const [paths, setPaths] = useState<string[]>(() =>
+    Array.isArray(draft.paths) ? draft.paths : [],
+  )
   const [manualPath, setManualPath] = useState('')
-  const [mode, setMode] = useState<'independent' | 'union' | 'join'>('independent')
-  const [datasetName, setDatasetName] = useState('')
+  const [mode, setMode] = useState<ImportMode>(() => draft.mode ?? 'independent')
+  const [datasetName, setDatasetName] = useState(() => draft.datasetName ?? '')
+  const [datasets, setDatasets] = useState<DatasetSummary[]>([])
   const [inspected, setInspected] = useState<InspectResponse | null>(null)
   const [inspecting, setInspecting] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -144,9 +190,9 @@ export function P02Import() {
   const [docBusy, setDocBusy] = useState<string | null>(null)
   const [docError, setDocError] = useState<string | null>(null)
   const [advancedOptions, setAdvancedOptions] = useState<AdvancedFileOptionsValue>(
-    DEFAULT_ADVANCED_FILE_OPTIONS,
+    () => draft.advancedOptions ?? DEFAULT_ADVANCED_FILE_OPTIONS,
   )
-  const [advancedDirty, setAdvancedDirty] = useState(false)
+  const [advancedDirty, setAdvancedDirty] = useState(() => draft.advancedDirty ?? false)
   const [databaseState, setDatabaseState] = useState<SourceState>('empty')
   const [remoteState, setRemoteState] = useState<SourceState>('empty')
   const [webState, setWebState] = useState<SourceState>('empty')
@@ -162,6 +208,9 @@ export function P02Import() {
         .then((updated) => {
           if (cancelled) return
           setJobs(updated)
+          if (updated.every((job) => job.status === 'succeeded')) {
+            setPaths([])
+          }
           if (
             updated.length === 1 &&
             updated[0].status === 'succeeded' &&
@@ -180,6 +229,47 @@ export function P02Import() {
       window.clearTimeout(timer)
     }
   }, [jobs, navigate, projectId])
+
+  useEffect(() => {
+    if (!projectId) return
+    let cancelled = false
+    listImportJobs(projectId)
+      .then((data) => {
+        if (cancelled || !Array.isArray(data)) return
+        const active = data.filter((job) => !TERMINAL.includes(job.status))
+        if (active.length === 0) return
+        setJobs((current) => (current.length === 0 ? active : current))
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [projectId])
+
+  useEffect(() => {
+    if (!projectId) return
+    writeDraft(projectId, {
+      tab,
+      paths,
+      mode,
+      datasetName,
+      advancedOptions,
+      advancedDirty,
+    })
+  }, [projectId, tab, paths, mode, datasetName, advancedOptions, advancedDirty])
+
+  useEffect(() => {
+    if (!projectId) return
+    let cancelled = false
+    listDatasets(projectId)
+      .then((data) => {
+        if (!cancelled && Array.isArray(data)) setDatasets(data)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [projectId])
 
   function addPath(raw: string) {
     const value = raw.trim()
@@ -492,10 +582,7 @@ export function P02Import() {
 
   return (
     <section className="import-page" data-testid="page-p02">
-      <header className="import-head">
-        <h1>{t('importPage.title')}</h1>
-        <p className="muted">{t('importPage.subtitle')}</p>
-      </header>
+      <PageHeader title={t('importPage.title')} description={t('importPage.subtitle')} />
 
       <div className="tab-row" role="tablist" aria-label={t('importPage.title')}>
         {SOURCE_TABS.map((source) => (
@@ -654,7 +741,7 @@ export function P02Import() {
           </section>
         )
       ) : (
-        <div className="import-layout">
+        <SplitLayout variant="2-1" className="import-layout">
           <section className="card import-file-card">
             <h2>{t('importPage.file.title')}</h2>
 
@@ -833,6 +920,66 @@ export function P02Import() {
           </section>
 
           <aside className="import-side">
+            <section className="card">
+              <h2>{t('importPage.datasets.title')}</h2>
+              {datasets.length === 0 ? (
+                <p className="muted">{t('importPage.datasets.empty')}</p>
+              ) : (
+                <>
+                  <p className="muted">
+                    {t('importPage.datasets.count', { count: datasets.length })}
+                  </p>
+                  {datasets.some((item) => !item.derived) ? (
+                    <>
+                      <h3>{t('importPage.datasets.raw')}</h3>
+                      <ul className="file-list">
+                        {datasets
+                          .filter((item) => !item.derived)
+                          .map((item) => (
+                            <li key={item.id}>
+                              <Link
+                                to={`/projects/${item.project_id}/data?dataset=${item.id}`}
+                              >
+                                {item.name}
+                              </Link>
+                              <span className="muted">
+                                {t('importPage.datasets.meta', {
+                                  rows: item.row_count,
+                                  columns: item.column_count,
+                                })}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                    </>
+                  ) : null}
+                  {datasets.some((item) => item.derived) ? (
+                    <>
+                      <h3>{t('importPage.datasets.derived')}</h3>
+                      <ul className="file-list">
+                        {datasets
+                          .filter((item) => item.derived)
+                          .map((item) => (
+                            <li key={item.id}>
+                              <Link
+                                to={`/projects/${item.project_id}/data?dataset=${item.id}`}
+                              >
+                                {item.name}
+                              </Link>
+                              <span className="muted">
+                                {t('importPage.datasets.meta', {
+                                  rows: item.row_count,
+                                  columns: item.column_count,
+                                })}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                    </>
+                  ) : null}
+                </>
+              )}
+            </section>
             {jobs.length > 0 ? (
               <div className="import-job-list">
                 {jobs.map((job) => (
@@ -852,7 +999,7 @@ export function P02Import() {
               </section>
             )}
           </aside>
-        </div>
+        </SplitLayout>
       )}
 
       {copyOpen ? (
@@ -919,6 +1066,11 @@ export function P02Import() {
           onImported={handleImported}
         />
       ) : null}
+
+      <FooterNote
+        left={`ADVP · ${t('importPage.title')}`}
+        right={projectId ?? 'no project'}
+      />
     </section>
   )
 }

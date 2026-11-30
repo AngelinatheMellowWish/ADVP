@@ -1072,10 +1072,7 @@ footer {
 }
 
 .app-lifecycle {
-  position: fixed;
-  top: 16px;
-  right: 20px;
-  z-index: 60;
+  display: inline-flex;
 }
 
 .app-lifecycle-error {
@@ -1145,3 +1142,17 @@ footer {
   padding: 24px;
   background: #081120;
 }
+
+.missingness-scroll { overflow-x: auto; }
+.missingness-grid { width: 100%; border-collapse: collapse; font-size: 11px; }
+.missingness-grid th, .missingness-grid td {
+  border: 1px solid var(--border, #2a2f3a);
+  padding: 4px 6px;
+  text-align: center;
+  white-space: nowrap;
+}
+.missingness-grid thead th, .missingness-grid tbody th {
+  background: var(--surface-2, #1a1f28);
+  font-weight: 600;
+}
+.missingness-grid tbody th { text-align: right; }

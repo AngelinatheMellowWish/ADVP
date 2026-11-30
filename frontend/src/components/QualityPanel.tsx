@@ -8,6 +8,7 @@ import {
   ignoreQualityIssue,
   type QualityApplyResponse,
 } from '../api/quality'
+import { Card, CardBody, CardHeader } from './ui/Card'
 
 const ACTIONABLE = new Set([
   'duplicate_rows',
@@ -102,91 +103,90 @@ export function QualityPanel({ dataset, onChanged }: QualityPanelProps) {
   }
 
   return (
-    <section className="card quality-panel" aria-labelledby="quality-title">
-      <div className="home-section-head">
-        <h2 id="quality-title">{t('quality.title')}</h2>
-        <span className="muted">
-          {t('quality.score', { score: dataset.quality_score })}
-        </span>
-      </div>
-
-      <textarea
-        className="quality-report"
-        data-testid="quality-report-text"
-        aria-label={t('quality.reportLabel')}
-        value={reportText}
-        readOnly
-        rows={5}
+    <Card className="quality-panel" aria-label={t('quality.title')}>
+      <CardHeader
+        title={t('quality.title')}
+        subtitle={t('quality.score', { score: dataset.quality_score })}
       />
+      <CardBody>
+        <textarea
+          className="quality-report"
+          data-testid="quality-report-text"
+          aria-label={t('quality.reportLabel')}
+          value={reportText}
+          readOnly
+          rows={5}
+        />
 
-      {error ? (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      ) : null}
+        {error ? (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        ) : null}
 
-      {issues.length === 0 ? (
-        <p className="muted">{t('quality.empty')}</p>
-      ) : (
-        <ul className="quality-list">
-          {issues.map((issue) => (
-            <li key={`${issue.code}-${issue.column ?? ''}`} className="quality-issue">
-              <div className="quality-issue-head">
-                <span className={`quality-badge quality-${issue.severity}`}>
-                  {t(`quality.severity.${issue.severity}`, {
-                    defaultValue: issue.severity,
-                  })}
-                </span>
-                <strong>{issue.message}</strong>
-              </div>
-              {issue.column ? (
-                <p className="muted">{t('quality.column', { column: issue.column })}</p>
-              ) : null}
-              {issue.suggestion ? <p className="muted">{issue.suggestion}</p> : null}
-              {typeof issue.affected_rows === 'number' ? (
-                <p className="muted">
-                  {t('quality.affected', { count: issue.affected_rows })}
-                </p>
-              ) : null}
-              <div className="quality-issue-actions">
-                {ACTIONABLE.has(issue.code) ? (
-                  <>
-                    <button
-                      className="btn"
-                      type="button"
-                      aria-label={`${t('quality.viewImpact')} ${issue.code}`}
-                      onClick={() => handleImpact(issue)}
-                      disabled={busy === `apply-${issue.code}`}
-                    >
-                      {t('quality.viewImpact')}
-                    </button>
-                    <button
-                      className="btn"
-                      type="button"
-                      aria-label={`${t('quality.apply')} ${issue.code}`}
-                      onClick={() => handleApply(issue)}
-                      disabled={busy === `apply-${issue.code}`}
-                    >
-                      {t('quality.apply')}
-                    </button>
-                  </>
-                ) : (
-                  <span className="muted">{t('quality.noSuggestion')}</span>
-                )}
-                <button
-                  className="btn"
-                  type="button"
-                  aria-label={`${t('quality.ignore')} ${issue.code}`}
-                  onClick={() => handleIgnore(issue)}
-                  disabled={busy === `ignore-${issue.code}`}
-                >
-                  {t('quality.ignore')}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+        {issues.length === 0 ? (
+          <p className="muted">{t('quality.empty')}</p>
+        ) : (
+          <ul className="quality-list">
+            {issues.map((issue) => (
+              <li key={`${issue.code}-${issue.column ?? ''}`} className="quality-issue">
+                <div className="quality-issue-head">
+                  <span className={`quality-badge quality-${issue.severity}`}>
+                    {t(`quality.severity.${issue.severity}`, {
+                      defaultValue: issue.severity,
+                    })}
+                  </span>
+                  <strong>{issue.message}</strong>
+                </div>
+                {issue.column ? (
+                  <p className="muted">{t('quality.column', { column: issue.column })}</p>
+                ) : null}
+                {issue.suggestion ? <p className="muted">{issue.suggestion}</p> : null}
+                {typeof issue.affected_rows === 'number' ? (
+                  <p className="muted">
+                    {t('quality.affected', { count: issue.affected_rows })}
+                  </p>
+                ) : null}
+                <div className="quality-issue-actions">
+                  {ACTIONABLE.has(issue.code) ? (
+                    <>
+                      <button
+                        className="btn"
+                        type="button"
+                        aria-label={`${t('quality.viewImpact')} ${issue.code}`}
+                        onClick={() => handleImpact(issue)}
+                        disabled={busy === `apply-${issue.code}`}
+                      >
+                        {t('quality.viewImpact')}
+                      </button>
+                      <button
+                        className="btn"
+                        type="button"
+                        aria-label={`${t('quality.apply')} ${issue.code}`}
+                        onClick={() => handleApply(issue)}
+                        disabled={busy === `apply-${issue.code}`}
+                      >
+                        {t('quality.apply')}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="muted">{t('quality.noSuggestion')}</span>
+                  )}
+                  <button
+                    className="btn"
+                    type="button"
+                    aria-label={`${t('quality.ignore')} ${issue.code}`}
+                    onClick={() => handleIgnore(issue)}
+                    disabled={busy === `ignore-${issue.code}`}
+                  >
+                    {t('quality.ignore')}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardBody>
 
       {preview ? (
         <div className="modal-backdrop">
@@ -266,6 +266,6 @@ export function QualityPanel({ dataset, onChanged }: QualityPanelProps) {
           </div>
         </div>
       ) : null}
-    </section>
+    </Card>
   )
 }

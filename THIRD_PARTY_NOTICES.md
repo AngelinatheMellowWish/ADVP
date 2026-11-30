@@ -68,6 +68,9 @@ phase; the release build must regenerate and audit it from the actual lockfiles.
 | PySide6 (Qt) | LGPL-3.0 (dynamic linking) | Mayavi/Qt UI runtime |
 | FFmpeg | LGPL-2.1+ (use LGPL build) | MP4/GIF encoding |
 
+The bundled `render-env` is an independent conda-pack environment. Its component
+summary and distribution notes live in `THIRD_PARTY_RENDERER.md`.
+
 ## Frontend and tooling
 
 | Component | License | Purpose |

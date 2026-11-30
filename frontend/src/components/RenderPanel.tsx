@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { errorMessage } from '../api/projects'
 import {
@@ -24,6 +25,7 @@ export function RenderPanel({
   animation?: Record<string, unknown>
   animationToken?: number
 }) {
+  const { t } = useTranslation()
   const [probe, setProbe] = useState<RendererProbe | null>(null)
   const [job, setJob] = useState<RenderJob | null>(null)
   const [busy, setBusy] = useState(false)
@@ -96,31 +98,36 @@ export function RenderPanel({
     <div className="render-panel">
       <div className="inline-form">
         <button className="button" onClick={start} disabled={busy}>
-          {busy ? '提交中…' : '服务端渲染 PNG'}
+          {busy ? t('renderPanel.submitting') : t('renderPanel.renderPng')}
         </button>
         {job && (job.status === 'pending' || job.status === 'running') ? (
           <button className="button" onClick={cancel} disabled={busy}>
-            取消
+            {t('renderPanel.cancel')}
           </button>
         ) : null}
         {job?.status === 'succeeded' ? (
           <a className="button" href={renderDownloadUrl(job.id)}>
-            下载 PNG
+            {t('renderPanel.download')}
           </a>
         ) : null}
       </div>
       {probe ? (
         <p className="muted">
-          渲染环境：VTK {probe.vtk} · Mayavi {probe.mayavi} ·{' '}
-          {probe.software_rendering ? '软件渲染' : probe.gl_renderer ?? 'GPU'}
-          {probe.trame ? ' · trame 可用' : ''}
+          {probe.runtime?.bundled ? t('renderPanel.bundled') : t('renderPanel.runtime')}: VTK{' '}
+          {probe.vtk} · Mayavi {probe.mayavi} ·{' '}
+          {probe.software_rendering ? t('renderPanel.software') : probe.gl_renderer ?? t('renderPanel.gpu')}
+          {probe.trame ? ` · ${t('renderPanel.trame')}` : ''}
         </p>
       ) : (
-        <p className="muted">未检测到独立 3D 渲染环境；请设置 ADVP_RENDER_PYTHON。</p>
+        <p className="muted">{t('renderPanel.missing')}</p>
       )}
       {job ? (
         <p className={job.status === 'failed' ? 'error' : 'muted'}>
-          渲染任务 {job.id.slice(0, 8)} · {job.status} · {job.progress}%
+          {t('renderPanel.job', {
+            id: job.id.slice(0, 8),
+            status: job.status,
+            progress: job.progress,
+          })}
           {job.error ? ` · ${job.error}` : ''}
         </p>
       ) : null}

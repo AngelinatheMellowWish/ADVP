@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -26,6 +27,9 @@ class Settings(BaseSettings):
     preview_rows: int = 20
     allow_private_web: bool = False
     import_concurrency: int = 2
+    task_isolation: Literal["inline", "process"] = "inline"
+    monitor_enabled: bool = True
+    monitor_refresh_seconds: float = 1.5
     text_max_chars: int = 2_000_000
     text_max_facts: int = 2_000
     text_ai_max_snippets: int = 200

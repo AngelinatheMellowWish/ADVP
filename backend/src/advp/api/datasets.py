@@ -5,8 +5,9 @@ from __future__ import annotations
 import csv
 import io
 import math
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
+import polars as pl
 from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
@@ -108,6 +109,7 @@ def export_sample_csv(
     session: DbSession,
     rows: int = Query(default=1000, ge=1),
     full: bool = Query(default=False),
+    format: Literal["csv", "parquet"] = Query(default="csv"),
 ) -> Response:
     dataset = _dataset_or_404(session, dataset_id)
     settings = get_settings()
@@ -135,22 +137,54 @@ def export_sample_csv(
         for column in dataset.profile_json.get("columns", [])
         if isinstance(column, dict) and column.get("sensitive") and column.get("name")
     }
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(columns)
-    for record in records:
-        writer.writerow(
-            ["***" if column in sensitive else record.get(column, "") for column in columns]
-        )
-    writer.writerow([f"# Sensitive columns are masked; export limited to {limit} rows."])
+    masked_records = [
+        {column: "***" if column in sensitive else record.get(column) for column in columns}
+        for record in records
+    ]
+    note = f"Sensitive columns are masked; export limited to {limit} rows."
     safe_name = (
         "".join(char if char.isalnum() or char in "._-" else "-" for char in dataset.name)
         or "sample"
     )
+    if format == "parquet":
+        try:
+            frame = pl.DataFrame(
+                masked_records,
+                infer_schema_length=max(len(masked_records), 1),
+                strict=False,
+            )
+            parquet_buffer = io.BytesIO()
+            frame.write_parquet(parquet_buffer)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "parquet_export_failed",
+                    "message": f"Parquet export failed: {exc}",
+                    "hint": "Retry with CSV or reduce the requested rows.",
+                },
+            ) from exc
+        return Response(
+            content=parquet_buffer.getvalue(),
+            media_type="application/vnd.apache.parquet",
+            headers={
+                "Content-Disposition": (f'attachment; filename="{safe_name}-sample.parquet"'),
+                "X-ADVP-Export-Note": note,
+            },
+        )
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(columns)
+    for record in masked_records:
+        writer.writerow([record.get(column, "") for column in columns])
+    writer.writerow([f"# {note}"])
     return Response(
         content=buffer.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{safe_name}-sample.csv"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}-sample.csv"',
+            "X-ADVP-Export-Note": note,
+        },
     )
 
 

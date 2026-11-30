@@ -8,6 +8,7 @@ export type RenderJob = {
   status: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   mode: string
   progress: number
+  progress_percent?: number
   output: Record<string, unknown>
   error: string | null
   cancel_requested: boolean
@@ -26,6 +27,13 @@ export type RendererProbe = {
   software_rendering?: boolean
   trame?: boolean
   imageio?: boolean
+  runtime?: {
+    python: string
+    source: 'bundled' | 'dev' | 'configured'
+    bundled: boolean
+    manifest?: Record<string, string | null> | null
+    manifest_path?: string | null
+  }
 }
 
 export async function probeRenderer(): Promise<RendererProbe> {

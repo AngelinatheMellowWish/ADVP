@@ -114,6 +114,7 @@ def create_chart_selection(
         )
 
     feedback: str | None = None
+    validation_retries = 0
     limit = max(0, min(int(max_reselects), MAX_RESELECTS))
     for provider in providers:
         state.context_payload["egress"] = {
@@ -171,6 +172,15 @@ def create_chart_selection(
                     )
                 except SelectionValidationError as exc:
                     state.last_error = f"{provider.name}: {exc}"
+                    if validation_retries < 1:
+                        validation_retries += 1
+                        feedback = (
+                            f"The previous mapping was rejected: {exc}. "
+                            "Return only candidate chart ids and assign every role a field "
+                            "whose semantic type matches the role; numeric roles need "
+                            "numeric fields."
+                        )
+                        continue
                     break
 
                 if needs_reselection(state.scored) and state.reselects < limit:

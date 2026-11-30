@@ -186,6 +186,7 @@ def cost_summary(
     by_operation: dict[str, dict[str, Any]] = {}
     by_run: dict[str, dict[str, Any]] = {}
     by_chart: dict[str, dict[str, Any]] = {}
+    unpriced: dict[str, dict[str, Any]] = {}
     chart_cache: dict[str, str] = {}
     total_cost = 0.0
     retry_cost = 0.0
@@ -199,6 +200,23 @@ def cost_summary(
         input_tokens += int(row.input_tokens)
         output_tokens += int(row.output_tokens)
         cached_tokens += int(row.cached_tokens)
+        if float(row.estimated_cost) <= 0 and (
+            int(row.input_tokens) > 0 or int(row.output_tokens) > 0
+        ):
+            key = f"{row.provider_name}/{row.model}"
+            item = unpriced.setdefault(
+                key,
+                {
+                    "provider": row.provider_name,
+                    "model": row.model,
+                    "requests": 0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                },
+            )
+            item["requests"] = int(item["requests"]) + 1
+            item["input_tokens"] = int(item["input_tokens"]) + int(row.input_tokens)
+            item["output_tokens"] = int(item["output_tokens"]) + int(row.output_tokens)
         _accumulate(by_provider, row.provider_name, row)
         _accumulate(by_model, f"{row.provider_name}/{row.model}", row)
         _accumulate(by_tag, row.tag or "initial", row)
@@ -228,6 +246,11 @@ def cost_summary(
         "by_operation": _items(by_operation),
         "by_run": _items(by_run),
         "by_chart": _items(by_chart),
+        "unpriced_models": sorted(
+            unpriced.values(),
+            key=lambda item: int(item["requests"]),
+            reverse=True,
+        ),
         "budget": check_budget(session, project_id).to_dict(),
     }
 

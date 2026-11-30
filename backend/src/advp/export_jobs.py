@@ -8,10 +8,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from advp import exports as export_service
 from advp import reports as report_service
+from advp.config import get_settings
 from advp.db import get_session
 from advp.models import ChartSelection, Dataset, ExportJob, PipelineRun
 
@@ -76,6 +78,54 @@ def run_job(job_id: str) -> None:
         execute_job(session, job_id)
     finally:
         session.close()
+
+
+def schedule_job(job_id: str) -> str:
+    """Run inline or hand the export to an isolated worker subprocess."""
+    if get_settings().task_isolation == "process":
+        from advp.tasks import TASK_COORDINATOR
+
+        return TASK_COORDINATOR.submit("export", job_id)
+    run_job(job_id)
+    return "started"
+
+
+def fail_job(job_id: str, error: str) -> None:
+    """Mark an interrupted pending/running export job failed."""
+    session = get_session()
+    try:
+        row = session.get(ExportJob, job_id)
+        if row is None or row.status not in {"pending", "running"}:
+            return
+        row.status = "failed"
+        row.error = error[:2000]
+        row.finished_at = datetime.now(UTC)
+        session.commit()
+        logger.error("export_failed", extra={"job_id": job_id, "error": row.error})
+    finally:
+        session.close()
+
+
+def recover_jobs(session: Session) -> list[ExportJob]:
+    """Fail export jobs whose worker died with the previous process."""
+    rows = list(session.scalars(select(ExportJob).where(ExportJob.status == "running")))
+    now = datetime.now(UTC)
+    for row in rows:
+        row.status = "failed"
+        row.error = "interrupted: the service restarted before the export finished"
+        row.finished_at = now
+    if rows:
+        session.commit()
+    return rows
+
+
+def pending_job_ids(session: Session) -> list[str]:
+    """Return pending export job ids ordered by creation time."""
+    return list(
+        session.scalars(
+            select(ExportJob.id).where(ExportJob.status == "pending").order_by(ExportJob.created_at)
+        )
+    )
 
 
 def execute_job(session: Session, job_id: str) -> ExportJob:

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useParams, useLocation } from 'react-router-dom'
 
 import { SearchDialog } from '../components/SearchDialog'
+import { ShutdownControl } from '../components/ShutdownControl'
 import { NotificationCenter } from './NotificationCenter'
 import { useProject } from './projectContext'
 
@@ -120,14 +121,7 @@ export function Topbar() {
         <span className="muted" data-testid="system-status">
           {t('topbar.statusLocal')}
         </span>
-        <button
-          className="btn"
-          type="button"
-          disabled
-          title={t('topbar.closeService')}
-        >
-          {t('topbar.closeService')}
-        </button>
+        <ShutdownControl />
       </div>
       <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
     </header>

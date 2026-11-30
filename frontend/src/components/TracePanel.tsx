@@ -11,7 +11,6 @@ import {
   type PipelineEvent,
 } from '../api/pipelineEvents'
 import { errorMessage } from '../api/projects'
-import { AuditPanel } from './AuditPanel'
 import { TraceCostTimeline } from './TraceCostTimeline'
 import {
   compareRuns,
@@ -395,8 +394,6 @@ export function TracePanel({
               <pre className="json-preview">{code.diff || code.code}</pre>
             </div>
           ) : null}
-
-          <AuditPanel projectId={trace.run.project_id} />
         </>
       ) : (
         <p className="muted">正在加载追溯信息…</p>

@@ -9,6 +9,7 @@ type VtkRenderer = {
   addActor: (actor: unknown) => void
   addVolume?: (volume: unknown) => void
   resetCamera: () => void
+  resetCameraClippingRange?: () => void
   setBackground: (red: number, green: number, blue: number) => void
 }
 type VtkGenericRenderWindow = {
@@ -151,6 +152,12 @@ export function VtkScene({
             })
             const polyData = (polyDataModule.default as unknown as VtkModule).newInstance()
             ;(polyData as { setPoints: (value: unknown) => void }).setPoints(vtkPoints)
+            const verts = new Uint32Array(points.length + 1)
+            verts[0] = points.length
+            for (let index = 0; index < points.length; index += 1) verts[index + 1] = index
+            ;(
+              polyData as { getVerts: () => { setData: (value: Uint32Array) => void } }
+            ).getVerts().setData(verts)
             const values = points.map((point) => point.value).filter((value) => value !== undefined)
             if (values.length === points.length) {
               const scalars = (arrayModule.default as unknown as VtkModule).newInstance({
@@ -277,6 +284,7 @@ export function VtkScene({
             // Clipping planes are applied by the server renderer for reliable parity.
           }
           renderer.resetCamera()
+          renderer.resetCameraClippingRange?.()
           renderWindow.render()
           refs.current = { generic, renderWindow, objects, ctfModule: ctfModule.default as unknown as VtkModule, ctf }
           setReady(true)

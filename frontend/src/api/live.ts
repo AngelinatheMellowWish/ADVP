@@ -31,6 +31,14 @@ export type LiveSessionInput = {
   max_messages?: number
   sample_interval_ms?: number
   timeout?: number
+  decode?: {
+    message_format: 'auto' | 'json' | 'jsonl' | 'csv' | 'protobuf'
+    csv_delimiter?: string
+    protobuf_descriptor_b64?: string | null
+    protobuf_message_type?: string | null
+    schema_registry_url?: string | null
+    schema_registry_subject?: string | null
+  }
 }
 
 export async function createLiveSession(input: LiveSessionInput): Promise<LiveSession> {

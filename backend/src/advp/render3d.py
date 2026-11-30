@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 import threading
 import uuid
 from dataclasses import dataclass
@@ -21,7 +22,11 @@ from advp.config import get_settings
 from advp.db import get_session
 from advp.models import Dataset, RenderJob, SceneDocumentRow
 
-WORKER_PATH = Path(__file__).resolve().parents[2] / "scripts" / "render3d_worker.py"
+_SOURCE_WORKER = Path(__file__).resolve().parents[2] / "scripts" / "render3d_worker.py"
+_PACKAGE_WORKER = Path(__file__).resolve().parent / "workers" / "render3d_worker.py"
+WORKER_PATH = _SOURCE_WORKER if _SOURCE_WORKER.is_file() else _PACKAGE_WORKER
+RENDER_ENV_NAME = "render-env"
+RENDER_ENV_MANIFEST = "ADVP_RENDER_ENV.json"
 RUNNING: dict[str, subprocess.Popen[str]] = {}
 LOCK = threading.Lock()
 HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -108,33 +113,93 @@ class Render3DError(Exception):
         self.status_code = status_code
 
 
-def renderer_python() -> Path:
+def install_root() -> Path:
+    """Return the installed app directory (the parent of the backend env)."""
+    return Path(sys.executable).resolve().parent.parent
+
+
+def _renderer_search_roots() -> list[Path]:
+    here = Path(__file__).resolve()
+    roots = [install_root(), Path.cwd(), here.parents[2]]
+    if len(here.parents) > 3:
+        roots.append(here.parents[3])
+        roots.append(here.parents[3] / "build" / "installer")
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        try:
+            resolved = root.resolve()
+        except OSError:
+            continue
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(resolved)
+    return unique
+
+
+def _renderer_candidates() -> list[tuple[Path, str]]:
+    candidates: list[tuple[Path, str]] = []
+    seen: set[Path] = set()
+    for root in _renderer_search_roots():
+        bundled = root / RENDER_ENV_NAME
+        development = root / ".venv-3d"
+        for path, source in (
+            (bundled / "Scripts" / "python.exe", "bundled"),
+            (bundled / "python.exe", "bundled"),
+            (bundled / "bin" / "python", "bundled"),
+            (development / "Scripts" / "python.exe", "dev"),
+            (development / "bin" / "python", "dev"),
+        ):
+            if path in seen:
+                continue
+            seen.add(path)
+            candidates.append((path, source))
+    return candidates
+
+
+def resolve_renderer() -> tuple[Path, str]:
+    """Return the renderer interpreter and where it came from."""
     settings = get_settings()
     if settings.render_python:
         path = Path(settings.render_python).expanduser()
         if path.is_file():
-            return path
+            return path.resolve(), "configured"
         raise Render3DError(
             "renderer_unavailable",
             f"ADVP_RENDER_PYTHON does not exist: {path}",
             503,
         )
-    candidates = [
-        Path(__file__).resolve().parents[2] / ".venv-3d" / "Scripts" / "python.exe",
-        Path(__file__).resolve().parents[2] / ".venv-3d" / "bin" / "python",
-    ]
-    for path in candidates:
+    for path, source in _renderer_candidates():
         if path.is_file():
-            return path
+            return path.resolve(), source
     raise Render3DError(
         "renderer_unavailable",
-        "no 3D renderer Python is configured; set ADVP_RENDER_PYTHON",
+        "no bundled 3D renderer environment was found; "
+        "run scripts/build_render_env.ps1 or set ADVP_RENDER_PYTHON",
         503,
     )
 
 
+def renderer_python() -> Path:
+    return resolve_renderer()[0]
+
+
+def render_env_manifest(python: Path) -> tuple[dict[str, Any] | None, Path | None]:
+    root = (
+        python.parent.parent if python.parent.name.lower() in {"scripts", "bin"} else python.parent
+    )
+    manifest_path = root / RENDER_ENV_MANIFEST
+    if not manifest_path.is_file():
+        return None, None
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, manifest_path
+    return (payload if isinstance(payload, dict) else None), manifest_path
+
+
 def probe_renderer() -> dict[str, Any]:
-    python = renderer_python()
+    python, source = resolve_renderer()
     if not WORKER_PATH.is_file():
         raise Render3DError("renderer_unavailable", "render3d_worker.py is missing", 503)
     result = subprocess.run(
@@ -157,6 +222,14 @@ def probe_renderer() -> dict[str, Any]:
             str(payload.get("vtk_error") or "renderer probe failed"),
             503,
         )
+    manifest, manifest_path = render_env_manifest(python)
+    payload["runtime"] = {
+        "python": str(python),
+        "source": source,
+        "bundled": source == "bundled",
+        "manifest": manifest,
+        "manifest_path": str(manifest_path) if manifest_path else None,
+    }
     return payload
 
 
@@ -178,10 +251,20 @@ def create_render_job(
     geometry_type = mode or str((scene_json.get("geometry") or {}).get("type") or "points")
     scene_animation = scene_json.get("animation") or {}
     animation_payload = {**scene_animation, **(animation or {})}
+    coordinates = (scene_json.get("data") or {}).get("coordinates") or {}
+    coordinate_fields = {
+        name: value
+        for name in ("x", "y", "z")
+        if isinstance(value := coordinates.get(name), str) and value
+    }
     try:
         geometry = geometry3d.build_geometry(
             dataset,
             mode=geometry_type,
+            x_field=coordinate_fields.get("x"),
+            y_field=coordinate_fields.get("y"),
+            z_field=coordinate_fields.get("z"),
+            value_field=coordinate_fields.get("z"),
             axis=int((scene_json.get("geometry") or {}).get("axis") or 0),
             index=int((scene_json.get("geometry") or {}).get("index") or 0),
             volume=volume,
@@ -214,6 +297,8 @@ def create_render_job(
         isovalue,
         volume,
         json.dumps(animation_payload, ensure_ascii=False, sort_keys=True),
+        json.dumps(coordinate_fields, ensure_ascii=False, sort_keys=True),
+        _worker_version(),
         renderer_version,
     )
     cache_path = settings.workspace_dir / "exports" / "3d" / "cache" / f"{cache_key}.png"
@@ -255,14 +340,63 @@ def create_render_job(
     session.commit()
     session.refresh(row)
     if not cached:
-        thread = threading.Thread(
-            target=execute_render_job,
-            args=(job_id,),
-            daemon=True,
-            name=f"advp-render3d-{job_id[:8]}",
-        )
-        thread.start()
+        schedule_render_job(job_id)
     return row
+
+
+def schedule_render_job(job_id: str) -> str:
+    """Run inline or hand the render job to an isolated worker subprocess."""
+    if get_settings().task_isolation == "process":
+        from advp.tasks import TASK_COORDINATOR
+
+        return TASK_COORDINATOR.submit("render", job_id)
+    thread = threading.Thread(
+        target=execute_render_job,
+        args=(job_id,),
+        daemon=True,
+        name=f"advp-render3d-{job_id[:8]}",
+    )
+    thread.start()
+    return "started"
+
+
+def fail_job(job_id: str, error: str) -> None:
+    """Mark an interrupted pending/running render job failed."""
+    session = get_session()
+    try:
+        job = session.get(RenderJob, job_id)
+        if job is None or job.status not in {"pending", "running"}:
+            return
+        job.status = "failed"
+        job.error = error[:2000]
+        job.finished_at = datetime.now(UTC)
+        session.commit()
+    finally:
+        session.close()
+
+
+def mark_cancelled(job_id: str) -> None:
+    """Seal a terminated render job as cancelled."""
+    session = get_session()
+    try:
+        job = session.get(RenderJob, job_id)
+        if job is None or job.status not in {"pending", "running"}:
+            return
+        job.cancel_requested = True
+        job.status = "cancelled"
+        job.finished_at = datetime.now(UTC)
+        session.commit()
+    finally:
+        session.close()
+
+
+def pending_job_ids(session: Session) -> list[str]:
+    """Return pending render job ids ordered by creation time."""
+    return list(
+        session.scalars(
+            select(RenderJob.id).where(RenderJob.status == "pending").order_by(RenderJob.created_at)
+        )
+    )
 
 
 def execute_render_job(job_id: str) -> None:
@@ -369,13 +503,7 @@ def recover_jobs(session: Session, *, requeue_pending: bool = True) -> dict[str,
             failed += 1
     session.commit()
     for job_id in requeued:
-        thread = threading.Thread(
-            target=execute_render_job,
-            args=(job_id,),
-            daemon=True,
-            name=f"advp-render3d-recover-{job_id[:8]}",
-        )
-        thread.start()
+        schedule_render_job(job_id)
     return {
         "recovered": len(rows),
         "requeued": len(requeued),
@@ -406,6 +534,7 @@ def job_detail(job: RenderJob) -> dict[str, Any]:
         "status": job.status,
         "mode": job.mode,
         "progress": job.progress,
+        "progress_percent": float(job.progress or 0),
         "output": job.output_json,
         "error": job.error,
         "cancel_requested": job.cancel_requested,
@@ -438,6 +567,13 @@ def _renderer_version() -> str:
     except Render3DError:
         return "unknown"
     return f"vtk-{probe.get('vtk')}-mayavi-{probe.get('mayavi')}"
+
+
+def _worker_version() -> str:
+    try:
+        return hashlib.sha256(WORKER_PATH.read_bytes()).hexdigest()[:12]
+    except OSError:
+        return "unknown"
 
 
 def _cache_key(*parts: Any) -> str:

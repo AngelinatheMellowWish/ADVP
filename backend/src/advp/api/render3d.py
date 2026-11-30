@@ -116,7 +116,11 @@ def get_render_job(job_id: str, session: DbSession) -> dict[str, Any]:
 
 @router.post("/render-jobs/{job_id}/cancel")
 def cancel_render_job(job_id: str, session: DbSession) -> dict[str, Any]:
-    return render3d.job_detail(render3d.cancel_render_job(session, _job_or_404(session, job_id)))
+    job = render3d.cancel_render_job(session, _job_or_404(session, job_id))
+    from advp.tasks import TASK_COORDINATOR
+
+    TASK_COORDINATOR.cancel("render", job_id)
+    return render3d.job_detail(job)
 
 
 @router.get("/render-jobs/{job_id}/download")

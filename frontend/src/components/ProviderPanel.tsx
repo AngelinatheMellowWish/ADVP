@@ -7,18 +7,26 @@ import {
   createProvider,
   deleteProvider,
   getProviderUsageSummary,
+  listModelPricePresets,
   listProviderModels,
   listProviderUsage,
   listProviders,
   testProvider,
   updateProvider,
   type EgressMode,
+  type ModelPricePreset,
   type Provider,
   type ProviderKind,
   type ProviderTestResult,
   type ProviderUsage,
   type ProviderUsageSummary,
 } from '../api/providers'
+import { BudgetSecurityColumn } from './provider/BudgetSecurityColumn'
+import { ProviderCapabilities } from './provider/ProviderCapabilities'
+import { ProviderConfigCard } from './provider/ProviderConfigCard'
+import { ProviderListCard } from './provider/ProviderListCard'
+import { RecentCalls } from './provider/RecentCalls'
+import { Field, FormGrid } from './ui/FormGrid'
 
 type FormState = {
   name: string
@@ -173,6 +181,8 @@ export function ProviderPanel() {
   const [previewOutputTokens, setPreviewOutputTokens] = useState('0')
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [pricePresets, setPricePresets] = useState<ModelPricePreset[]>([])
+  const [pricePresetId, setPricePresetId] = useState('')
 
   const selected = providers.find((provider) => provider.id === selectedId) ?? null
 
@@ -194,6 +204,20 @@ export function ProviderPanel() {
     },
     [applySummary],
   )
+
+  useEffect(() => {
+    let cancelled = false
+    listModelPricePresets()
+      .then((data) => {
+        if (!cancelled) setPricePresets(Array.isArray(data.presets) ? data.presets : [])
+      })
+      .catch(() => {
+        if (!cancelled) setPricePresets([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -261,6 +285,18 @@ export function ProviderPanel() {
 
   function updateField<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }))
+  }
+
+  function applyPricePreset(id: string) {
+    setPricePresetId(id)
+    const preset = pricePresets.find((item) => item.id === id)
+    if (!preset) return
+    setForm((current) => ({
+      ...current,
+      input_price: String(preset.input),
+      output_price: String(preset.output),
+      currency: preset.currency,
+    }))
   }
 
   function handleNameChange(value: string) {
@@ -458,435 +494,421 @@ export function ProviderPanel() {
     (Number(previewOutputTokens || 0) / 1_000_000) * Number(form.output_price || 0)
 
   return (
-    <section className="panel provider-panel" aria-label="Provider 设置" data-testid="provider-panel">
-      <div className="panel-title">
-        <div>
-          <h3>
-            Provider 设置 <span className="badge">P08 预览</span>
-          </h3>
-          <p className="muted">
-            密钥只写入 Windows 凭据管理器；页面仅显示最后四位。价格用于估算费用，不代表账单。
-          </p>
-        </div>
-        <button className="button" onClick={startCreate} disabled={busy}>
-          新增 Provider
-        </button>
-      </div>
+    <>
+      <ProviderListCard
+        providers={providers}
+        selectedId={selectedId}
+        busy={busy}
+        onSelect={selectProvider}
+        onCreate={startCreate}
+        onDragStart={setDraggedId}
+        onDragEnd={() => setDraggedId(null)}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(id) => {
+          void handleDrop(id)
+        }}
+      />
+      <ProviderConfigCard selected={selected} busy={busy} onRemove={() => void remove()}>
+        {loading ? <p className="muted">正在加载 Provider…</p> : null}
+        {error ? <p className="error">{error}</p> : null}
 
-      {loading ? <p className="muted">正在加载 Provider…</p> : null}
-      {error ? <p className="error">{error}</p> : null}
+        <FormGrid>
+          <Field label="名称" htmlFor="provider-name">
+            <input
+              id="provider-name"
+              list="provider-name-presets"
+              placeholder="选择常见供应商，或手动输入"
+              value={form.name}
+              onChange={(event) => handleNameChange(event.target.value)}
+            />
+          </Field>
+          <Field label="类型" htmlFor="provider-kind">
+            <select
+              id="provider-kind"
+              value={form.kind}
+              onChange={(event) => updateField('kind', event.target.value as ProviderKind)}
+            >
+              <option value="openai">OpenAI 兼容</option>
+              <option value="anthropic">Anthropic 兼容</option>
+            </select>
+          </Field>
+          <Field label="Base URL" full htmlFor="provider-base-url">
+            <input
+              id="provider-base-url"
+              list="provider-base-url-presets"
+              placeholder="选择预设地址，或手动输入；留空使用官方默认"
+              value={form.base_url}
+              onChange={(event) => handleBaseUrlChange(event.target.value)}
+            />
+          </Field>
+          <datalist id="provider-name-presets">
+            {PROVIDER_PRESETS.map((preset) => (
+              <option key={preset.name} value={preset.name} />
+            ))}
+          </datalist>
+          <datalist id="provider-base-url-presets">
+            {PROVIDER_PRESETS.map((preset) => (
+              <option key={preset.base_url} value={preset.base_url}>
+                {preset.name}
+              </option>
+            ))}
+          </datalist>
+          <Field label="模型" htmlFor="provider-model">
+            <input
+              id="provider-model"
+              value={form.model}
+              onChange={(event) => updateField('model', event.target.value)}
+            />
+          </Field>
+          <Field label="API Key（留空保持不变）" full htmlFor="provider-api-key">
+            <input
+              id="provider-api-key"
+              type="password"
+              autoComplete="off"
+              value={form.api_key}
+              onChange={(event) => updateField('api_key', event.target.value)}
+            />
+          </Field>
+        </FormGrid>
+        <p className="muted">
+          名称与 Base URL 既可从建议中选择，也可直接手动输入；选中预设会自动匹配类型。
+        </p>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={form.is_default}
+            onChange={(event) => updateField('is_default', event.target.checked)}
+          />
+          设为默认 Provider
+        </label>
 
-      <div className="provider-layout">
-        <ul className="provider-list">
-          {providers.map((provider) => (
-            <li key={provider.id}>
-              <button
-                className={`list-button ${provider.id === selectedId ? 'active' : ''}`}
-                data-testid={`provider-item-${provider.id}`}
-                draggable={!busy}
-                onClick={() => selectProvider(provider)}
-                onDragStart={() => setDraggedId(provider.id)}
-                onDragEnd={() => setDraggedId(null)}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={(event) => {
-                  event.preventDefault()
-                  void handleDrop(provider.id)
-                }}
-                disabled={busy}
-                title={t('providersPage.controls.dragHint')}
-              >
-                <span>
-                  {provider.name}
-                  {provider.is_default ? ' · 默认' : ''}
-                </span>
-                <span className="muted">
-                  {provider.kind} · {provider.model} ·{' '}
-                  {provider.has_key ? `****${provider.key_last4 ?? ''}` : '无密钥'}
-                </span>
-                <span
-                  className={`badge ${provider.has_key ? 'ok' : 'warn'}`}
-                  data-testid={`provider-status-${provider.id}`}
-                >
-                  {t('providersPage.controls.status')}:{' '}
-                  {provider.has_key
-                    ? t('providersPage.controls.configured')
-                    : t('providersPage.controls.missingKey')}
-                </span>
-              </button>
-            </li>
-          ))}
-          {!loading && providers.length === 0 ? (
-            <li className="muted">暂无 Provider，点击“新增 Provider”开始。</li>
-          ) : null}
-        </ul>
-
-        <div className="provider-form">
-          <h4>{selectedId ? `编辑：${selected?.name ?? ''}` : '新增 Provider'}</h4>
-          <div className="stack-form">
-            <label>
-              名称
-              <input
-                list="provider-name-presets"
-                placeholder="选择常见供应商，或手动输入"
-                value={form.name}
-                onChange={(event) => handleNameChange(event.target.value)}
-              />
-            </label>
-            <datalist id="provider-name-presets">
-              {PROVIDER_PRESETS.map((preset) => (
-                <option key={preset.name} value={preset.name} />
-              ))}
-            </datalist>
-            <label>
-              类型
-              <select
-                value={form.kind}
-                onChange={(event) => updateField('kind', event.target.value as ProviderKind)}
-              >
-                <option value="openai">OpenAI 兼容</option>
-                <option value="anthropic">Anthropic 兼容</option>
-              </select>
-            </label>
-            <label>
-              Base URL
-              <input
-                list="provider-base-url-presets"
-                placeholder="选择预设地址，或手动输入；留空使用官方默认"
-                value={form.base_url}
-                onChange={(event) => handleBaseUrlChange(event.target.value)}
-              />
-            </label>
-            <datalist id="provider-base-url-presets">
-              {PROVIDER_PRESETS.map((preset) => (
-                <option key={preset.base_url} value={preset.base_url}>
-                  {preset.name}
-                </option>
-              ))}
-            </datalist>
-            <p className="muted">
-              名称与 Base URL 既可从建议中选择，也可直接手动输入；选中预设会自动匹配类型。
-            </p>
-            <label>
-              模型
-              <input value={form.model} onChange={(event) => updateField('model', event.target.value)} />
-            </label>
-            <label>
-              API Key（留空保持不变）
-              <input
-                type="password"
-                autoComplete="off"
-                value={form.api_key}
-                onChange={(event) => updateField('api_key', event.target.value)}
-              />
-            </label>
+        <fieldset className="egress-policy">
+          <legend>{t('providersPage.egress.title')}</legend>
+          <p className="muted">{t('providersPage.egress.hint')}</p>
+          <label>
+            {t('providersPage.egress.mode')}
+            <select
+              className="input"
+              value={form.egress_mode}
+              onChange={(event) => updateField('egress_mode', event.target.value as EgressMode)}
+            >
+              <option value="metadata">{t('providersPage.egress.metadata')}</option>
+              <option value="sample">{t('providersPage.egress.sample')}</option>
+              <option value="full">{t('providersPage.egress.full')}</option>
+            </select>
+          </label>
+          <label>
+            {t('providersPage.egress.sampleRows')}
+            <input
+              className="input"
+              type="number"
+              min="0"
+              max="100"
+              value={form.sample_rows}
+              disabled={form.egress_mode === 'metadata'}
+              onChange={(event) => updateField('sample_rows', event.target.value)}
+            />
+          </label>
+          {form.egress_mode === 'full' ? (
             <label className="checkbox-row">
               <input
                 type="checkbox"
-                checked={form.is_default}
-                onChange={(event) => updateField('is_default', event.target.checked)}
+                checked={form.confirm_full_data}
+                onChange={(event) => updateField('confirm_full_data', event.target.checked)}
               />
-              设为默认 Provider
+              {t('providersPage.egress.confirmFull')}
             </label>
+          ) : null}
+        </fieldset>
 
-            <fieldset className="egress-policy">
-              <legend>{t('providersPage.egress.title')}</legend>
-              <p className="muted">{t('providersPage.egress.hint')}</p>
-              <label>
-                {t('providersPage.egress.mode')}
-                <select
-                  className="input"
-                  value={form.egress_mode}
-                  onChange={(event) =>
-                    updateField('egress_mode', event.target.value as EgressMode)
-                  }
-                >
-                  <option value="metadata">{t('providersPage.egress.metadata')}</option>
-                  <option value="sample">{t('providersPage.egress.sample')}</option>
-                  <option value="full">{t('providersPage.egress.full')}</option>
-                </select>
-              </label>
-              <label>
-                {t('providersPage.egress.sampleRows')}
-                <input
-                  className="input"
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={form.sample_rows}
-                  disabled={form.egress_mode === 'metadata'}
-                  onChange={(event) => updateField('sample_rows', event.target.value)}
-                />
-              </label>
-              {form.egress_mode === 'full' ? (
+        <fieldset className="provider-controls">
+          <legend>{t('providersPage.controls.title')}</legend>
+          <label>
+            {t('providersPage.controls.maxConcurrency')}
+            <input
+              className="input"
+              type="number"
+              min="1"
+              max="16"
+              value={form.max_concurrency}
+              onChange={(event) => updateField('max_concurrency', event.target.value)}
+            />
+          </label>
+          <label>
+            {t('providersPage.controls.concurrencyWait')}
+            <input
+              className="input"
+              type="number"
+              min="1"
+              max="120"
+              value={form.concurrency_wait_seconds}
+              onChange={(event) => updateField('concurrency_wait_seconds', event.target.value)}
+            />
+          </label>
+          <label>
+            {t('providersPage.controls.taskBudget')}
+            <input
+              className="input"
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.task_budget}
+              onChange={(event) => updateField('task_budget', event.target.value)}
+            />
+          </label>
+          <div className="cost-preview" data-testid="provider-cost-preview">
+            <h5>{t('providersPage.controls.costPreview')}</h5>
+            <p className="muted" data-testid="provider-usage-average">
+              {t('providersPage.controls.sevenDayAverage')}:{' '}
+              {Math.round(Number(usageSummary?.average_input_tokens ?? 0))} /{' '}
+              {Math.round(Number(usageSummary?.average_output_tokens ?? 0))} ·{' '}
+              {usageSummary?.requests ?? 0}
+            </p>
+            <label>
+              {t('providersPage.controls.previewInputTokens')}
+              <input
+                className="input"
+                type="number"
+                min="0"
+                value={previewInputTokens}
+                onChange={(event) => setPreviewInputTokens(event.target.value)}
+              />
+            </label>
+            <label>
+              {t('providersPage.controls.previewOutputTokens')}
+              <input
+                className="input"
+                type="number"
+                min="0"
+                value={previewOutputTokens}
+                onChange={(event) => setPreviewOutputTokens(event.target.value)}
+              />
+            </label>
+            <p>
+              {previewCost.toFixed(6)} {form.currency.trim() || 'USD'}
+            </p>
+            {Number(form.input_price || 0) === 0 &&
+            Number(form.output_price || 0) === 0 ? (
+              <p className="notice" data-testid="provider-zero-price-warning">
+                {t('providersPage.controls.zeroPriceWarning')}
+              </p>
+            ) : null}
+          </div>
+        </fieldset>
+
+        <details className="advanced-options">
+          <summary>高级设置</summary>
+          <div className="stack-form">
+            <label>
+              组织（OpenAI）
+              <input
+                value={form.organization}
+                onChange={(event) => updateField('organization', event.target.value)}
+              />
+            </label>
+            <label>
+              项目（OpenAI）
+              <input
+                value={form.project}
+                onChange={(event) => updateField('project', event.target.value)}
+              />
+            </label>
+            <label>
+              Anthropic 版本头
+              <input
+                value={form.anthropic_version}
+                onChange={(event) => updateField('anthropic_version', event.target.value)}
+              />
+            </label>
+            <label>
+              超时（秒）
+              <input
+                value={form.timeout_seconds}
+                onChange={(event) => updateField('timeout_seconds', event.target.value)}
+              />
+            </label>
+            <label>
+              最大重试
+              <input
+                value={form.max_retries}
+                onChange={(event) => updateField('max_retries', event.target.value)}
+              />
+            </label>
+            <label>
+              代理 URL
+              <input
+                value={form.proxy_url}
+                onChange={(event) => updateField('proxy_url', event.target.value)}
+              />
+            </label>
+            <label>
+              {t('providersPage.controls.pricePreset')}
+              <select
+                aria-label={t('providersPage.controls.pricePreset')}
+                value={pricePresetId}
+                onChange={(event) => applyPricePreset(event.target.value)}
+              >
+                <option value="">{t('providersPage.controls.pricePresetNone')}</option>
+                {pricePresets.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.provider} · {preset.model} · {preset.input}/{preset.output}{' '}
+                    {preset.currency}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="muted">{t('providersPage.controls.pricePresetHint')}</p>
+            <label>
+              输入价格 / 百万 Token
+              <input
+                value={form.input_price}
+                onChange={(event) => updateField('input_price', event.target.value)}
+              />
+            </label>
+            <label>
+              输出价格 / 百万 Token
+              <input
+                value={form.output_price}
+                onChange={(event) => updateField('output_price', event.target.value)}
+              />
+            </label>
+            <label>
+              货币
+              <input
+                value={form.currency}
+                onChange={(event) => updateField('currency', event.target.value)}
+              />
+            </label>
+            <label>
+              优先级（越小越靠前）
+              <input
+                value={form.priority}
+                onChange={(event) => updateField('priority', event.target.value)}
+              />
+            </label>
+            <label>
+              自定义请求头（JSON，值存入凭据管理器）
+              <textarea
+                rows={3}
+                value={form.headers}
+                onChange={(event) => updateField('headers', event.target.value)}
+              />
+            </label>
+            {selectedId ? (
+              <>
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
-                    checked={form.confirm_full_data}
-                    onChange={(event) =>
-                      updateField('confirm_full_data', event.target.checked)
-                    }
+                    checked={form.clear_key}
+                    onChange={(event) => updateField('clear_key', event.target.checked)}
                   />
-                  {t('providersPage.egress.confirmFull')}
+                  清除已保存密钥
                 </label>
-              ) : null}
-            </fieldset>
-
-            <fieldset className="provider-controls">
-              <legend>{t('providersPage.controls.title')}</legend>
-              <label>
-                {t('providersPage.controls.maxConcurrency')}
-                <input
-                  className="input"
-                  type="number"
-                  min="1"
-                  max="16"
-                  value={form.max_concurrency}
-                  onChange={(event) => updateField('max_concurrency', event.target.value)}
-                />
-              </label>
-              <label>
-                {t('providersPage.controls.concurrencyWait')}
-                <input
-                  className="input"
-                  type="number"
-                  min="1"
-                  max="120"
-                  value={form.concurrency_wait_seconds}
-                  onChange={(event) =>
-                    updateField('concurrency_wait_seconds', event.target.value)
-                  }
-                />
-              </label>
-              <label>
-                {t('providersPage.controls.taskBudget')}
-                <input
-                  className="input"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.task_budget}
-                  onChange={(event) => updateField('task_budget', event.target.value)}
-                />
-              </label>
-              <div className="cost-preview" data-testid="provider-cost-preview">
-                <h5>{t('providersPage.controls.costPreview')}</h5>
-                <p className="muted" data-testid="provider-usage-average">
-                  {t('providersPage.controls.sevenDayAverage')}:{' '}
-                  {Math.round(Number(usageSummary?.average_input_tokens ?? 0))} /{' '}
-                  {Math.round(Number(usageSummary?.average_output_tokens ?? 0))} ·{' '}
-                  {usageSummary?.requests ?? 0}
-                </p>
-                <label>
-                  {t('providersPage.controls.previewInputTokens')}
+                <label className="checkbox-row">
                   <input
-                    className="input"
-                    type="number"
-                    min="0"
-                    value={previewInputTokens}
-                    onChange={(event) => setPreviewInputTokens(event.target.value)}
+                    type="checkbox"
+                    checked={form.clear_headers}
+                    onChange={(event) => updateField('clear_headers', event.target.checked)}
                   />
+                  清除已保存请求头（{selected?.header_names.join('、') || '无'}）
                 </label>
-                <label>
-                  {t('providersPage.controls.previewOutputTokens')}
-                  <input
-                    className="input"
-                    type="number"
-                    min="0"
-                    value={previewOutputTokens}
-                    onChange={(event) => setPreviewOutputTokens(event.target.value)}
-                  />
-                </label>
-                <p>
-                  {previewCost.toFixed(6)} {form.currency.trim() || 'USD'}
-                </p>
-              </div>
-            </fieldset>
-
-            <details className="advanced-options">
-              <summary>高级设置</summary>
-              <div className="stack-form">
-                <label>
-                  组织（OpenAI）
-                  <input
-                    value={form.organization}
-                    onChange={(event) => updateField('organization', event.target.value)}
-                  />
-                </label>
-                <label>
-                  项目（OpenAI）
-                  <input
-                    value={form.project}
-                    onChange={(event) => updateField('project', event.target.value)}
-                  />
-                </label>
-                <label>
-                  Anthropic 版本头
-                  <input
-                    value={form.anthropic_version}
-                    onChange={(event) => updateField('anthropic_version', event.target.value)}
-                  />
-                </label>
-                <label>
-                  超时（秒）
-                  <input
-                    value={form.timeout_seconds}
-                    onChange={(event) => updateField('timeout_seconds', event.target.value)}
-                  />
-                </label>
-                <label>
-                  最大重试
-                  <input
-                    value={form.max_retries}
-                    onChange={(event) => updateField('max_retries', event.target.value)}
-                  />
-                </label>
-                <label>
-                  代理 URL
-                  <input
-                    value={form.proxy_url}
-                    onChange={(event) => updateField('proxy_url', event.target.value)}
-                  />
-                </label>
-                <label>
-                  输入价格 / 百万 Token
-                  <input
-                    value={form.input_price}
-                    onChange={(event) => updateField('input_price', event.target.value)}
-                  />
-                </label>
-                <label>
-                  输出价格 / 百万 Token
-                  <input
-                    value={form.output_price}
-                    onChange={(event) => updateField('output_price', event.target.value)}
-                  />
-                </label>
-                <label>
-                  货币
-                  <input
-                    value={form.currency}
-                    onChange={(event) => updateField('currency', event.target.value)}
-                  />
-                </label>
-                <label>
-                  优先级（越小越靠前）
-                  <input
-                    value={form.priority}
-                    onChange={(event) => updateField('priority', event.target.value)}
-                  />
-                </label>
-                <label>
-                  自定义请求头（JSON，值存入凭据管理器）
-                  <textarea
-                    rows={3}
-                    value={form.headers}
-                    onChange={(event) => updateField('headers', event.target.value)}
-                  />
-                </label>
-                {selectedId ? (
-                  <>
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={form.clear_key}
-                        onChange={(event) => updateField('clear_key', event.target.checked)}
-                      />
-                      清除已保存密钥
-                    </label>
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={form.clear_headers}
-                        onChange={(event) => updateField('clear_headers', event.target.checked)}
-                      />
-                      清除已保存请求头（{selected?.header_names.join('、') || '无'}）
-                    </label>
-                  </>
-                ) : null}
-              </div>
-            </details>
+              </>
+            ) : null}
           </div>
+        </details>
 
-          <div className="inline-form">
-            <button
-              className="button"
-              onClick={save}
-              disabled={busy || (form.egress_mode === 'full' && !form.confirm_full_data)}
-            >
-              保存
-            </button>
-            <button className="button" onClick={runTest} disabled={busy || !selectedId}>
-              测试连接
-            </button>
-            <button className="button" onClick={loadModels} disabled={busy || !selectedId}>
-              模型列表
-            </button>
-            <button className="button" onClick={loadUsage} disabled={busy || !selectedId}>
-              最近用量
-            </button>
-            <button className="button" onClick={remove} disabled={busy || !selectedId}>
-              删除
-            </button>
-            <button className="button" onClick={clearProviderKeys} disabled={busy}>
-              {t('providersPage.controls.clearProviderKeys')}
-            </button>
-            <button className="button" onClick={clearDatabaseCredentials} disabled={busy}>
-              {t('providersPage.controls.clearDatabaseCredentials')}
-            </button>
-          </div>
-
-          {notice ? (
-            <p className="muted" role="status">
-              {notice}
-            </p>
-          ) : null}
-
-          {testResult ? (
-            <p className="muted" data-testid="provider-test-result">
-              连接正常 · {testResult.latency_ms} ms ·{' '}
-              {testResult.models_supported ? '支持模型列表' : '不提供模型列表'}
-              {testResult.message ? ` · ${testResult.message}` : ''}
-            </p>
-          ) : null}
-          {models.length > 0 ? (
-            <div className="chips">
-              {models.slice(0, 12).map((model) => (
-                <span className="chip" key={model}>
-                  {model}
-                </span>
-              ))}
-            </div>
-          ) : null}
-          {usage.length > 0 ? (
-            <div className="table-wrap">
-              <table className="preview-table">
-                <thead>
-                  <tr>
-                    <th>模型</th>
-                    <th>输入</th>
-                    <th>输出</th>
-                    <th>费用</th>
-                    <th>时间</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {usage.map((item) => (
-                    <tr key={item.id}>
-                      <td>{item.model}</td>
-                      <td>{item.input_tokens}</td>
-                      <td>{item.output_tokens}</td>
-                      <td>
-                        {item.estimated_cost.toFixed(6)} {item.currency}
-                      </td>
-                      <td>{new Date(item.created_at).toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
+        <div className="provider-config-actions">
+          <button
+            className="btn home-primary"
+            type="button"
+            onClick={() => void save()}
+            disabled={busy || (form.egress_mode === 'full' && !form.confirm_full_data)}
+          >
+            保存
+          </button>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => void runTest()}
+            disabled={busy || !selectedId}
+          >
+            测试连接
+          </button>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => void loadModels()}
+            disabled={busy || !selectedId}
+          >
+            模型列表
+          </button>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => void loadUsage()}
+            disabled={busy || !selectedId}
+          >
+            最近用量
+          </button>
         </div>
-      </div>
-    </section>
+
+        {notice ? (
+          <p className="muted" role="status">
+            {notice}
+          </p>
+        ) : null}
+        {testResult ? (
+          <p className="muted" data-testid="provider-test-result">
+            连接正常 · {testResult.latency_ms} ms ·{' '}
+            {testResult.models_supported ? '支持模型列表' : '不提供模型列表'}
+            {testResult.message ? ` · ${testResult.message}` : ''}
+          </p>
+        ) : null}
+        {models.length > 0 ? (
+          <div className="chips">
+            {models.slice(0, 12).map((model) => (
+              <span className="chip" key={model}>
+                {model}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {usage.length > 0 ? (
+          <div className="table-wrap">
+            <table className="preview-table">
+              <thead>
+                <tr>
+                  <th>模型</th>
+                  <th>输入</th>
+                  <th>输出</th>
+                  <th>费用</th>
+                  <th>时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {usage.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.model}</td>
+                    <td>{item.input_tokens}</td>
+                    <td>{item.output_tokens}</td>
+                    <td>
+                      {item.estimated_cost.toFixed(6)} {item.currency}
+                    </td>
+                    <td>{new Date(item.created_at).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        <ProviderCapabilities providerId={selectedId} />
+        <RecentCalls providerId={selectedId} />
+      </ProviderConfigCard>
+      <BudgetSecurityColumn
+        busy={busy}
+        onClearProviderKeys={() => void clearProviderKeys()}
+        onClearDatabaseCredentials={() => void clearDatabaseCredentials()}
+      />
+    </>
   )
 }

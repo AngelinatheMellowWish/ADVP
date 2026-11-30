@@ -255,6 +255,23 @@ def list_provider_models(
     return build_client(provider, transport=transport).list_models()
 
 
+def capability_matrix(provider: Provider) -> dict[str, str]:
+    """Return the local capability matrix without making a network request."""
+    kind = (provider.kind or "").lower()
+    model = (provider.model or "").lower()
+    if kind == "openai":
+        if any(token in model for token in ("gpt-4", "gpt-3.5", "gpt-4o", "o1", "o3")):
+            return {"streaming": "supported", "json": "supported", "tool_use": "supported"}
+        return {"streaming": "supported", "json": "supported", "tool_use": "unknown"}
+    if kind == "anthropic":
+        if any(
+            token in model for token in ("claude-3", "claude-sonnet", "claude-opus", "claude-haiku")
+        ):
+            return {"streaming": "supported", "json": "supported", "tool_use": "supported"}
+        return {"streaming": "supported", "json": "supported", "tool_use": "unknown"}
+    return {"streaming": "unknown", "json": "unknown", "tool_use": "unknown"}
+
+
 def record_usage(
     session: Session,
     provider: Provider,

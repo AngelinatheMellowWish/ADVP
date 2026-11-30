@@ -30,6 +30,9 @@ import { ChartTabs } from '../components/ChartTabs'
 import { EncodingSlots, type EncodingRole } from '../components/EncodingSlots'
 import { ExportPanel } from '../components/ExportPanel'
 import { FieldPanel } from '../components/FieldPanel'
+import { FooterNote } from '../components/ui/FooterNote'
+import { PageHeader } from '../components/ui/PageHeader'
+import { SplitLayout } from '../components/ui/SplitLayout'
 import { ChartEditorProvider } from '../state/ChartEditorProvider'
 import {
   useChartEditor,
@@ -440,19 +443,22 @@ function P05ChartsWorkbench() {
 
   return (
     <section className="page charts-page" data-testid="page-p05">
-      <header className="import-head">
-        <div>
-          <h1>{dataset?.name ?? t('chartsPage.title')}</h1>
-          <p className="muted">
-            {t('chartsPage.rows', { count: dataset?.row_count ?? 0 })} ·{' '}
-            {t('chartsPage.columns', { count: dataset?.column_count ?? 0 })}
-            {dataset?.sampled ? ` · ${t('chartsPage.sampled')}` : ''}
-          </p>
-        </div>
-        <Link className="btn" to={`/projects/${projectId}/pipeline?dataset=${datasetId}`}>
-          {t('chartsPage.backToPipeline')}
-        </Link>
-      </header>
+      <PageHeader
+        eyebrow={t('chartsPage.eyebrow')}
+        title={dataset?.name ?? t('chartsPage.title')}
+        description={`${t('chartsPage.rows', { count: dataset?.row_count ?? 0 })} · ${t(
+          'chartsPage.columns',
+          { count: dataset?.column_count ?? 0 },
+        )}${dataset?.sampled ? ` · ${t('chartsPage.sampled')}` : ''}`}
+        actions={
+          <Link
+            className="btn"
+            to={`/projects/${projectId}/pipeline?dataset=${datasetId}`}
+          >
+            {t('chartsPage.backToPipeline')}
+          </Link>
+        }
+      />
 
       {error ? (
         <p className="error-text" role="alert">
@@ -558,7 +564,7 @@ function P05ChartsWorkbench() {
         </p>
       ) : null}
 
-      <div className="chart-workbench">
+      <SplitLayout variant="3b" className="chart-workbench">
         <FieldPanel
           columns={dataset?.schema_definition.columns ?? []}
           onSelect={pickField}
@@ -706,7 +712,51 @@ function P05ChartsWorkbench() {
             </section>
           ) : null}
         </div>
+      </SplitLayout>
+
+      <div className="chart-bottom" data-testid="chart-bottom">
+        <section className="card" aria-label={t('chartsPage.candidatesTitle')}>
+          <h2>{t('chartsPage.candidatesTitle')}</h2>
+          <p className="muted">{t('chartsPage.candidatesHint')}</p>
+          {candidates && candidates.candidates.length > 0 ? (
+            <ul className="field-list" data-testid="chart-candidate-list">
+              {candidates.candidates.slice(0, 8).map((candidate) => (
+                <li key={candidate.id} className="field-item">
+                  <div className="field-item-main">
+                    <div className="t">{candidate.name.en}</div>
+                    <div className="s">
+                      {candidate.family} · #{candidate.rule_rank}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">{t('chartsPage.noCandidates')}</p>
+          )}
+        </section>
+
+        <section className="card" aria-label={t('chartsPage.exportSummary')}>
+          <h2>{t('chartsPage.exportSummary')}</h2>
+          <p className="muted">
+            {activeSelectionId
+              ? t('chartsPage.selection', { id: activeSelectionId })
+              : t('chartsPage.noChart')}
+          </p>
+          <p className="muted">
+            {t('chartsPage.rows', { count: dataset?.row_count ?? 0 })} ·{' '}
+            {t('chartsPage.columns', { count: dataset?.column_count ?? 0 })}
+          </p>
+          <Link className="btn home-primary" to={`/projects/${projectId}/reports?dataset=${datasetId}`}>
+            {t('chartsPage.openReports')}
+          </Link>
+        </section>
       </div>
+
+      <FooterNote
+        left={`ADVP · ${t('chartsPage.title')}`}
+        right={activeChart?.id ?? '—'}
+      />
 
       {showCalculated && dataset ? (
         <CalculatedFieldDialog

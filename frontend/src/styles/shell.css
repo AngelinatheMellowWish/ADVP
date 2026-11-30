@@ -15,8 +15,8 @@ body {
   background: var(--bg-base);
   color: var(--text-primary);
   font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -152,6 +152,13 @@ body {
   color: var(--text-primary);
 }
 
+.card > h2,
+.card > h3,
+.panel-title h2,
+.panel-title h3 {
+  font-size: var(--font-size-card-title);
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -178,6 +185,16 @@ body {
 .btn:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+.btn.danger {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+.btn.danger:hover:not(:disabled) {
+  border-color: var(--danger);
 }
 
 .input {
@@ -352,7 +369,7 @@ a.taskbar-link:hover {
 
 .notification-header h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--font-size-card-title);
 }
 
 .notification-header-actions {
@@ -609,12 +626,6 @@ a.taskbar-link:hover {
   background: rgba(53, 208, 186, 0.26);
 }
 
-.home-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: var(--space-4);
-  align-items: start;
-}
 
 .home-main {
   display: flex;
@@ -642,7 +653,7 @@ a.taskbar-link:hover {
 .sample-card h2,
 .home-main > .card > h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--font-size-card-title);
 }
 
 .sample-card {
@@ -692,7 +703,7 @@ a.taskbar-link:hover {
 
 .project-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
 
@@ -1024,12 +1035,6 @@ a.taskbar-link:hover {
   padding-left: 18px;
 }
 
-.data-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-}
 
 .data-main {
   display: flex;
@@ -1045,7 +1050,7 @@ a.taskbar-link:hover {
 
 .analysis-chart-block h3 {
   margin: 0 0 var(--space-2);
-  font-size: 14px;
+  font-size: var(--font-size-card-title);
 }
 
 .missing-bar-list {
@@ -1215,12 +1220,13 @@ a.taskbar-link:hover {
   margin: 0 0 var(--space-1);
 }
 
-.import-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
-  gap: var(--space-4);
-  align-items: start;
+.import-head h1,
+.pipeline-head h1 {
+  font-size: var(--font-size-page-title);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
 }
+
 
 .import-path-row {
   display: flex;
@@ -1394,12 +1400,6 @@ a.taskbar-link:hover {
   background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
-.pipeline-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-}
 
 .pipeline-main,
 .pipeline-side {
@@ -1666,12 +1666,6 @@ a.taskbar-link:hover {
   margin-left: auto;
 }
 
-.chart-workbench {
-  display: grid;
-  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr) minmax(240px, 300px);
-  gap: var(--space-4);
-  align-items: start;
-}
 
 .chart-center,
 .chart-side {
@@ -1783,12 +1777,6 @@ a.taskbar-link:hover {
   }
 }
 
-.scene-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
-  gap: var(--space-4);
-  align-items: start;
-}
 
 .scene-main,
 .scene-side {
@@ -1898,7 +1886,7 @@ a.taskbar-link:hover {
 
 .transfer-points h3 {
   margin: 0 0 var(--space-2);
-  font-size: 14px;
+  font-size: var(--font-size-card-title);
 }
 
 .transfer-points ul,
@@ -1950,12 +1938,6 @@ a.taskbar-link:hover {
   }
 }
 
-.report-layout {
-  display: grid;
-  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) minmax(260px, 320px);
-  gap: var(--space-4);
-  align-items: start;
-}
 
 .report-outline {
   list-style: none;

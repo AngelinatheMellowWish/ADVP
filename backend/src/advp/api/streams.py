@@ -33,6 +33,7 @@ def preview_websocket(payload: WebSocketRequest) -> dict[str, object]:
             auth=(payload.auth.model_dump(exclude_none=True) if payload.auth is not None else None),
             max_messages=payload.max_messages,
             timeout=payload.timeout,
+            decode=payload.decode.model_dump(),
         )
     except IngestError as exc:
         _raise_stream(exc)
@@ -57,6 +58,7 @@ def preview_kafka(payload: KafkaRequest) -> dict[str, object]:
                 else None
             ),
             ssl_ca_location=payload.ssl_ca_location,
+            decode=payload.decode.model_dump(),
         )
     except IngestError as exc:
         _raise_stream(exc)

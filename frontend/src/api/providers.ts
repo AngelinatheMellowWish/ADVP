@@ -87,6 +87,28 @@ export type ProviderUsageSummary = {
   average_output_tokens: number
 }
 
+export type ProviderCapabilityStatus = 'supported' | 'unsupported' | 'unknown'
+
+export type ProviderCapabilities = {
+  provider_id: string
+  kind: string
+  model: string
+  source: 'matrix' | 'probe'
+  capabilities: Record<'streaming' | 'json' | 'tool_use', ProviderCapabilityStatus>
+  latency_ms?: number | null
+  models_supported?: boolean | null
+  message?: string | null
+}
+
+export type ProviderSecurityStatus = {
+  credential_storage: string
+  log_redaction: boolean
+  full_egress_requires_confirmation: boolean
+  key_scan: string
+  providers_with_key: number
+  providers_without_key: number
+}
+
 export type ProviderUsage = {
   id: string
   provider_id: string | null
@@ -144,6 +166,56 @@ export async function listProviderUsage(
   limit = 20,
 ): Promise<ProviderUsage[]> {
   return request<ProviderUsage[]>(`/api/providers/${providerId}/usage?limit=${limit}`)
+}
+
+export async function getProviderCapabilities(
+  providerId: string,
+): Promise<ProviderCapabilities> {
+  return request<ProviderCapabilities>(`/api/providers/${providerId}/capabilities`)
+}
+
+export async function probeProviderCapabilities(
+  providerId: string,
+): Promise<ProviderCapabilities> {
+  return request<ProviderCapabilities>(`/api/providers/${providerId}/capabilities/probe`, {
+    method: 'POST',
+  })
+}
+
+export async function getProviderRecentUsage(
+  providerId: string,
+  hours = 24,
+  limit = 20,
+): Promise<ProviderUsage[]> {
+  return request<ProviderUsage[]>(
+    `/api/providers/${providerId}/usage/recent?hours=${hours}&limit=${limit}`,
+  )
+}
+
+export async function getProviderSecurityStatus(): Promise<ProviderSecurityStatus> {
+  return request<ProviderSecurityStatus>('/api/providers/security')
+}
+
+export type ModelPricePreset = {
+  id: string
+  provider: string
+  model: string
+  match: string[]
+  input: number
+  output: number
+  currency: string
+}
+
+export type ModelPricePresetsResponse = {
+  presets: ModelPricePreset[]
+  matched: ModelPricePreset | null
+}
+
+export async function listModelPricePresets(
+  model?: string,
+): Promise<ModelPricePresetsResponse> {
+  const query = model ? `?model=${encodeURIComponent(model)}` : ''
+  return request<ModelPricePresetsResponse>(`/api/providers/model-price-presets${query}`)
 }
 
 export async function getProviderUsageSummary(

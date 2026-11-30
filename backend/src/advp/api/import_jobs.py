@@ -106,6 +106,10 @@ def cancel_import_job(job_id: str, session: DbSession) -> dict[str, Any]:
         row = import_jobs.cancel_import_job(session, job_id)
     except import_jobs.ImportJobError as exc:
         _raise_job(exc)
+    if row.status != "cancelled":
+        from advp.tasks import TASK_COORDINATOR
+
+        TASK_COORDINATOR.cancel("import", job_id)
     return import_jobs.job_dict(row)
 
 

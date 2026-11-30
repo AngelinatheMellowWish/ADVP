@@ -19,11 +19,12 @@ import {
 export type LiveSourceState = 'loading' | 'empty' | 'error' | 'ready'
 
 type LiveKind = 'websocket' | 'kafka'
-type MessageFormat = 'auto' | 'json' | 'jsonl'
+type MessageFormat = 'auto' | 'json' | 'jsonl' | 'csv' | 'protobuf'
 type BusyState = 'preview' | 'import' | null
 type FieldMapping = { include: boolean; name: string }
+type StreamDecode = NonNullable<LiveSessionInput['decode']>
 
-const MESSAGE_FORMATS: MessageFormat[] = ['auto', 'json', 'jsonl']
+const MESSAGE_FORMATS: MessageFormat[] = ['auto', 'json', 'jsonl', 'csv', 'protobuf']
 const POLL_ATTEMPTS = 20
 const POLL_INTERVAL_MS = 300
 
@@ -72,6 +73,11 @@ export function LiveSourceForm({
   const [bootstrap, setBootstrap] = useState('')
   const [topic, setTopic] = useState('')
   const [messageFormat, setMessageFormat] = useState<MessageFormat>('auto')
+  const [csvDelimiter, setCsvDelimiter] = useState(',')
+  const [protoDescriptor, setProtoDescriptor] = useState('')
+  const [protoMessageType, setProtoMessageType] = useState('')
+  const [registryUrl, setRegistryUrl] = useState('')
+  const [registrySubject, setRegistrySubject] = useState('')
   const [windowSize, setWindowSize] = useState('50')
   const [timeout, setTimeoutValue] = useState('10')
   const [preview, setPreview] = useState<StreamPreviewResponse | null>(null)
@@ -107,6 +113,17 @@ export function LiveSourceForm({
 
   function timeoutValue(): number {
     return Number(timeout)
+  }
+
+  function buildDecode(): StreamDecode {
+    return {
+      message_format: messageFormat,
+      csv_delimiter: csvDelimiter || ',',
+      protobuf_descriptor_b64: protoDescriptor.trim() || null,
+      protobuf_message_type: protoMessageType.trim() || null,
+      schema_registry_url: registryUrl.trim() || null,
+      schema_registry_subject: registrySubject.trim() || null,
+    }
   }
 
   function validationProblem(): string | null {
@@ -175,12 +192,13 @@ export function LiveSourceForm({
     try {
       const response =
         kind === 'websocket'
-          ? await previewWebSocket(url.trim(), windowValue(), timeoutValue())
+          ? await previewWebSocket(url.trim(), windowValue(), timeoutValue(), buildDecode())
           : await previewKafka(
               bootstrap.trim(),
               topic.trim(),
               windowValue(),
               timeoutValue(),
+              buildDecode(),
             )
       applyPreview(response)
     } catch (caught) {
@@ -197,6 +215,7 @@ export function LiveSourceForm({
       sample_interval_ms: 0,
       timeout: timeoutValue(),
       auto_offset_reset: 'earliest',
+      decode: buildDecode(),
     }
     if (kind === 'websocket') {
       return { ...common, url: url.trim(), headers: {} }
@@ -336,6 +355,68 @@ export function LiveSourceForm({
           ))}
         </select>
         <p className="hint">{t('importPage.live.messageFormatHint')}</p>
+
+        {messageFormat === 'csv' ? (
+          <>
+            <label htmlFor="live-csv-delimiter">
+              {t('importPage.live.csvDelimiterLabel')}
+            </label>
+            <input
+              id="live-csv-delimiter"
+              className="input"
+              maxLength={1}
+              value={csvDelimiter}
+              onChange={(event) => setCsvDelimiter(event.target.value)}
+            />
+          </>
+        ) : null}
+
+        {messageFormat === 'protobuf' ? (
+          <>
+            <label htmlFor="live-proto-type">
+              {t('importPage.live.protobufMessageTypeLabel')}
+            </label>
+            <input
+              id="live-proto-type"
+              className="input"
+              placeholder="package.Message"
+              value={protoMessageType}
+              onChange={(event) => setProtoMessageType(event.target.value)}
+            />
+            <label htmlFor="live-proto-descriptor">
+              {t('importPage.live.protobufDescriptorLabel')}
+            </label>
+            <textarea
+              id="live-proto-descriptor"
+              className="input"
+              rows={3}
+              value={protoDescriptor}
+              onChange={(event) => setProtoDescriptor(event.target.value)}
+            />
+            <p className="hint">{t('importPage.live.protobufDescriptorHint')}</p>
+          </>
+        ) : null}
+
+        <label htmlFor="live-registry-url">
+          {t('importPage.live.schemaRegistryUrlLabel')}
+        </label>
+        <input
+          id="live-registry-url"
+          className="input"
+          placeholder="http://127.0.0.1:8081"
+          value={registryUrl}
+          onChange={(event) => setRegistryUrl(event.target.value)}
+        />
+        <label htmlFor="live-registry-subject">
+          {t('importPage.live.schemaRegistrySubjectLabel')}
+        </label>
+        <input
+          id="live-registry-subject"
+          className="input"
+          value={registrySubject}
+          onChange={(event) => setRegistrySubject(event.target.value)}
+        />
+        <p className="hint">{t('importPage.live.schemaRegistryHint')}</p>
 
         <label htmlFor="live-window">{t('importPage.live.windowSizeLabel')}</label>
         <input

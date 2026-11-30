@@ -1,8 +1,9 @@
 """SQLite setup and health checks."""
 
 from pathlib import Path
+from typing import Any
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -11,13 +12,31 @@ _session_factory: sessionmaker[Session] | None = None
 
 
 def configure_database(database_path: Path, *, create_parent: bool = True) -> None:
-    """Create or replace the process-wide SQLite engine."""
+    """Create or replace the process-wide SQLite engine.
+
+    Workers open their own engine, so WAL and a busy timeout keep concurrent
+    reads and short writes from colliding with the API process.
+    """
     global _engine, _session_factory
 
     if create_parent:
         database_path.parent.mkdir(parents=True, exist_ok=True)
     url = f"sqlite:///{database_path.as_posix()}"
-    _engine = create_engine(url, connect_args={"check_same_thread": False})
+    _engine = create_engine(
+        url,
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+
+    @event.listens_for(_engine, "connect")
+    def _pragmas(dbapi_connection: Any, _record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+        finally:
+            cursor.close()
+
     _session_factory = sessionmaker(bind=_engine, expire_on_commit=False)
 
 

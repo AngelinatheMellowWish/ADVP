@@ -78,9 +78,35 @@ export const DEFAULT_REPORT_OUTLINE: ReportSection[] = [
 export type ReportChartLineage = {
   selection_id: string
   dataset_id: string
+  dataset_name?: string | null
   chart_id: string
   parent_selection_id: string | null
   source?: string
+}
+
+export type ReportChartCapture = {
+  selection_id: string
+  chart_id: string
+  file: string | null
+  captured: boolean
+  note: string | null
+}
+
+export type ReportDataSource = {
+  dataset_id: string
+  name: string
+  role: 'working' | 'chart' | string
+  kind: string
+  format: string
+  source_kind: string
+  location: string | null
+  source_path: string
+  sha256: string
+  size_bytes: number
+  mtime: string | null
+  row_count: number
+  sampled: boolean
+  derived_from?: string | null
 }
 
 export type ReportManifest = {
@@ -94,6 +120,8 @@ export type ReportManifest = {
   chart_id: string | null
   chart_selection_ids?: string[]
   chart_lineage?: ReportChartLineage[]
+  charts?: ReportChartCapture[]
+  data_sources?: ReportDataSource[]
   language: 'zh' | 'en'
   template: 'standard' | 'compact'
   outline: ReportSection[]
@@ -197,7 +225,7 @@ export async function getReportMarkdown(runId: string): Promise<string> {
 
 export function reportDownloadUrl(
   runId: string,
-  format: 'md' | 'html' | 'pdf',
+  format: 'md' | 'html' | 'pdf' | 'docx',
 ): string {
   return `/api/pipeline-runs/${runId}/report?format=${format}`
 }

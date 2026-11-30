@@ -183,6 +183,7 @@ def _session_config(payload: LiveSessionCreate) -> dict[str, Any]:
             "headers": payload.headers,
             "auth": payload.auth.model_dump(exclude_none=True) if payload.auth else None,
             "open_timeout": payload.timeout,
+            "decode": payload.decode.model_dump(),
         }
     if not payload.bootstrap or not payload.topic:
         raise live_service.LiveError(
@@ -212,4 +213,8 @@ def _session_config(payload: LiveSessionCreate) -> dict[str, Any]:
         config["sasl.password"] = payload.sasl_password.get_secret_value()
     if payload.ssl_ca_location:
         config["ssl.ca.location"] = payload.ssl_ca_location
-    return {"consumer_config": config, "topic": payload.topic}
+    return {
+        "consumer_config": config,
+        "topic": payload.topic,
+        "decode": payload.decode.model_dump(),
+    }
